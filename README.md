@@ -5,7 +5,7 @@ A collaborative B'nai Mitzvah preparation platform designed for congregations, e
 ## Live Application
 
 Published via GitHub Pages at:
-`https://sevenovertimes.github.io/bnai-mitzvah-tracker/`
+`https://sevenovertimes.com/bnai-mitzvah-tracker/`
 
 ## Key Features
 
