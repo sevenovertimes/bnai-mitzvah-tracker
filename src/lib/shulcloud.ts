@@ -1,4 +1,5 @@
 import type { CalendarEvent, ServiceType, Student } from '../types/models';
+import { lookupCeremonyInfo } from './jewishCalendar';
 
 export interface ShulCloudCandidateRow {
   rowKey: string;
@@ -161,6 +162,8 @@ export function mapShulCloudRows(
 
       const accountId = pickCell(row, ['account id', 'accountid', 'family id', 'shulcloud account']);
       const personId = pickCell(row, ['person id', 'personid', 'member id', 'shulcloud person']);
+      const serviceType = normalizeServiceType(pickCell(row, ['service type', 'service', 'slot']));
+      const autoCal = ceremonyDate ? lookupCeremonyInfo(ceremonyDate, serviceType) : null;
 
       return {
         rowKey: personId || `${fullName}-${ceremonyDate}-${idx}`,
@@ -169,10 +172,10 @@ export function mapShulCloudRows(
         fullName: fullName.slice(0, 120),
         hebrewName: pickCell(row, ['hebrew name', 'hebrewname']).slice(0, 120),
         ceremonyDate,
-        hebrewDate: pickCell(row, ['hebrew date', 'hebrewdate']).slice(0, 80),
-        parasha: (pickCell(row, ['parasha', 'parsha', 'torah portion', 'portion']) || 'TBD — Assign Parasha').slice(0, 120),
-        haftarah: pickCell(row, ['haftarah', 'haftorah']).slice(0, 120),
-        serviceType: normalizeServiceType(pickCell(row, ['service type', 'service', 'slot'])),
+        hebrewDate: (pickCell(row, ['hebrew date', 'hebrewdate']) || autoCal?.hebrewDateEn || '').slice(0, 80),
+        parasha: (pickCell(row, ['parasha', 'parsha', 'torah portion', 'portion']) || autoCal?.parashaEn || 'TBD — Assign Parasha').slice(0, 120),
+        haftarah: (pickCell(row, ['haftarah', 'haftorah']) || autoCal?.haftarah || '').slice(0, 120),
+        serviceType,
         parentNames: parentNames.slice(0, 160),
         parentEmails: parentEmails.slice(0, 320),
         studentEmail: pickCell(row, ['student email', 'studentemail']).toLowerCase().slice(0, 200),

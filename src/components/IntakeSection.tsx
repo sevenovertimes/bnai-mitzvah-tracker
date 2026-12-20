@@ -1,13 +1,22 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import {
+  Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Copy,
+  Edit3,
   ExternalLink,
+  ScrollText,
   Sparkles,
   Trash2,
   UserPlus,
 } from 'lucide-react';
+import {
+  lookupCeremonyInfo,
+  translateGregorianToHebrew,
+} from '../lib/jewishCalendar';
 import type {
   ActiveRole,
   HebrewReadingLevel,
@@ -95,18 +104,27 @@ export function IntakeSection({
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Form fields
+  // Student fields
   const [studentFullName, setStudentFullName] = useState('');
   const [studentHebrewName, setStudentHebrewName] = useState('');
   const [studentPronouns, setStudentPronouns] = useState('');
   const [studentDob, setStudentDob] = useState('');
+  const [dobAfterSunset, setDobAfterSunset] = useState(false);
   const [studentEmail, setStudentEmail] = useState('');
   const [schoolGrade, setSchoolGrade] = useState('6th Grade');
-  const [ceremonyDate, setCeremonyDate] = useState('2027-06-12');
-  const [hebrewDate, setHebrewDate] = useState('');
+
+  // Ceremony Date & Auto-Calculated Calendar fields
+  const [ceremonyDate, setCeremonyDate] = useState('2027-06-19');
   const [serviceType, setServiceType] = useState<ServiceType>('Shabbat Morning');
-  const [parasha, setParasha] = useState('');
-  const [haftarah, setHaftarah] = useState('');
+  const [inIsrael, setInIsrael] = useState(false);
+  const [afterSunset, setAfterSunset] = useState(false);
+  const [showAliyot, setShowAliyot] = useState(false);
+  const [customOverrideOpen, setCustomOverrideOpen] = useState(false);
+  const [customHebrewDate, setCustomHebrewDate] = useState('');
+  const [customParasha, setCustomParasha] = useState('');
+  const [customHaftarah, setCustomHaftarah] = useState('');
+
+  // Clergy & Family fields
   const [preferredRabbi, setPreferredRabbi] = useState('');
   const [preferredCantor, setPreferredCantor] = useState('');
   const [parent1Name, setParent1Name] = useState('');
@@ -122,6 +140,35 @@ export function IntakeSection({
   const [shulcloudAccountId, setShulcloudAccountId] = useState('');
   const [shulcloudPersonId, setShulcloudPersonId] = useState('');
   const [onboardNow, setOnboardNow] = useState(isAdmin);
+
+  // Live automatic Hebrew date & Torah/Haftarah calculation
+  const autoCeremony = useMemo(
+    () =>
+      lookupCeremonyInfo(ceremonyDate, serviceType, {
+        afterSunset,
+        inIsrael,
+      }),
+    [ceremonyDate, serviceType, afterSunset, inIsrael]
+  );
+
+  const dobHebrew = useMemo(
+    () =>
+      studentDob ? translateGregorianToHebrew(studentDob, dobAfterSunset) : null,
+    [studentDob, dobAfterSunset]
+  );
+
+  const effectiveHebrewDate =
+    (customOverrideOpen && customHebrewDate.trim()) ||
+    autoCeremony?.hebrewDateEn ||
+    '';
+  const effectiveParasha =
+    (customOverrideOpen && customParasha.trim()) ||
+    autoCeremony?.parashaEn ||
+    '';
+  const effectiveHaftarah =
+    (customOverrideOpen && customHaftarah.trim()) ||
+    autoCeremony?.haftarah ||
+    '';
 
   const shareableIntakeUrl = (() => {
     const u = new URL(window.location.href);
@@ -140,7 +187,7 @@ export function IntakeSection({
     if (
       !studentFullName.trim() ||
       !ceremonyDate ||
-      !parasha.trim() ||
+      !effectiveParasha.trim() ||
       !parent1Name.trim() ||
       !parent1Email.trim()
     ) {
@@ -158,10 +205,10 @@ export function IntakeSection({
           studentEmail: studentEmail.trim().toLowerCase(),
           schoolGrade: schoolGrade.trim(),
           ceremonyDate,
-          hebrewDate: hebrewDate.trim(),
+          hebrewDate: effectiveHebrewDate.trim(),
           serviceType,
-          parasha: parasha.trim(),
-          haftarah: haftarah.trim(),
+          parasha: effectiveParasha.trim(),
+          haftarah: effectiveHaftarah.trim(),
           preferredRabbi: preferredRabbi.trim(),
           preferredCantor: preferredCantor.trim(),
           parent1Name: parent1Name.trim(),
@@ -181,16 +228,18 @@ export function IntakeSection({
 
       setSubmittedNotice(
         isAdmin && onboardNow
-          ? `${studentFullName.trim()} has been onboarded with a starter prayer & Torah checklist, ceremony calendar event, and family portal invitations.`
-          : `Intake submitted for ${studentFullName.trim()}. Temple administrators can now review and launch their preparation workspace.`
+          ? `${studentFullName.trim()} has been onboarded (${effectiveParasha}, ${effectiveHebrewDate}) with starter prayers, Torah/Haftarah milestones, ceremony calendar event, and family invitations.`
+          : `Intake submitted for ${studentFullName.trim()} (${effectiveParasha}, ${effectiveHebrewDate}). Temple administrators can now review and launch their workspace.`
       );
 
       setStudentFullName('');
       setStudentHebrewName('');
       setStudentEmail('');
-      setParasha('');
-      setHaftarah('');
-      setHebrewDate('');
+      setStudentDob('');
+      setCustomOverrideOpen(false);
+      setCustomHebrewDate('');
+      setCustomParasha('');
+      setCustomHaftarah('');
       setParent1Name('');
       setParent1Email('');
       setParent2Name('');
@@ -220,7 +269,7 @@ export function IntakeSection({
               : 'B’nai Mitzvah Starting Intake'}
           </h1>
           <p className="page-subtitle">
-            Key in starting student details, ceremony date, Torah portion, parent contacts, and ShulCloud IDs to kick off preparation.
+            Enter the student’s info and ceremony date—Hebrew date, Torah portion, and Haftarah are calculated automatically.
           </p>
         </div>
         <div className="page-actions">
@@ -293,7 +342,7 @@ export function IntakeSection({
                 1. Student Information
               </h2>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>
-                Used to initialize the student’s personalized preparation portal and prayer/Torah plan.
+                Used to initialize the student’s preparation portal and Hebrew calendar milestones.
               </p>
             </div>
 
@@ -335,13 +384,47 @@ export function IntakeSection({
                 />
               </div>
               <div className="field">
-                <label htmlFor="in-stu-dob">Date of Birth</label>
+                <label htmlFor="in-stu-dob">Date of Birth (Gregorian)</label>
                 <input
                   id="in-stu-dob"
                   type="date"
                   value={studentDob}
                   onChange={(e) => setStudentDob(e.target.value)}
                 />
+                {dobHebrew && (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--brand-primary)',
+                      marginTop: 3,
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <span>
+                      Hebrew Birthday: <strong>{dobHebrew.hebrewDateEn}</strong> (
+                      <span className="hebrew-text">{dobHebrew.hebrewDateHe}</span>)
+                    </span>
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontWeight: 500,
+                        color: 'var(--ink-muted)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={dobAfterSunset}
+                        onChange={(e) => setDobAfterSunset(e.target.checked)}
+                      />
+                      Born after sunset
+                    </label>
+                  </div>
+                )}
               </div>
               <div className="field">
                 <label htmlFor="in-stu-grade">School Grade & Pronouns</label>
@@ -368,29 +451,27 @@ export function IntakeSection({
 
             <div>
               <h2 className="card-title" style={{ marginBottom: 4 }}>
-                2. B’nai Mitzvah Date & Torah Portion
+                2. B’nai Mitzvah Date & Auto-Calculated Torah Portion
               </h2>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>
+                Pick the ceremony date and service slot—Hebrew date, Parasha, Haftarah, and Aliyot populate automatically.
+              </p>
             </div>
 
-            <div className="form-row-3">
+            <div className="form-row-2">
               <div className="field">
-                <label htmlFor="in-date">B’nai Mitzvah Date *</label>
+                <label htmlFor="in-date">B’nai Mitzvah Date (Gregorian) *</label>
                 <input
                   id="in-date"
                   type="date"
                   required
                   value={ceremonyDate}
-                  onChange={(e) => setCeremonyDate(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="in-hdate">Hebrew Date (if assigned)</label>
-                <input
-                  id="in-hdate"
-                  maxLength={80}
-                  placeholder="e.g., 7 Sivan 5787"
-                  value={hebrewDate}
-                  onChange={(e) => setHebrewDate(e.target.value)}
+                  onChange={(e) => {
+                    setCeremonyDate(e.target.value);
+                    setCustomHebrewDate('');
+                    setCustomParasha('');
+                    setCustomHaftarah('');
+                  }}
                 />
               </div>
               <div className="field">
@@ -409,29 +490,198 @@ export function IntakeSection({
               </div>
             </div>
 
-            <div className="form-row-2">
-              <div className="field">
-                <label htmlFor="in-parasha">Torah Portion (Parasha) *</label>
-                <input
-                  id="in-parasha"
-                  required
-                  maxLength={120}
-                  placeholder="e.g., Parashat Naso (or TBD)"
-                  value={parasha}
-                  onChange={(e) => setParasha(e.target.value)}
-                />
+            {autoCeremony && (
+              <div className="leyning-card" aria-live="polite">
+                <div className="leyning-card-top">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="badge tier-family">
+                      <ScrollText size={12} /> Auto-Calculated from Calendar
+                    </span>
+                    <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                      {autoCeremony.dayOfWeek} · {inIsrael ? 'Israel' : 'Diaspora'} Schedule
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
+                    <label className="checkbox-row" style={{ fontSize: 12.5 }}>
+                      <input
+                        type="checkbox"
+                        checked={afterSunset}
+                        onChange={(e) => setAfterSunset(e.target.checked)}
+                      />
+                      <span>After sundown</span>
+                    </label>
+                    <label className="checkbox-row" style={{ fontSize: 12.5 }}>
+                      <input
+                        type="checkbox"
+                        checked={inIsrael}
+                        onChange={(e) => setInIsrael(e.target.checked)}
+                      />
+                      <span>Israel schedule</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="leyning-grid">
+                  <div className="leyning-stat">
+                    <div className="leyning-stat-label">Hebrew Date</div>
+                    <div className="leyning-stat-value">{effectiveHebrewDate}</div>
+                    <div className="leyning-stat-sub hebrew-text">
+                      {autoCeremony.hebrewDateHe}
+                    </div>
+                  </div>
+                  <div className="leyning-stat">
+                    <div className="leyning-stat-label">Torah Portion (Parasha)</div>
+                    <div className="leyning-stat-value">
+                      {effectiveParasha}
+                      {autoCeremony.parashaHe && (
+                        <span
+                          className="hebrew-text"
+                          style={{ marginLeft: 8, color: 'var(--gold)', fontSize: 15 }}
+                        >
+                          {autoCeremony.parashaHe}
+                        </span>
+                      )}
+                    </div>
+                    {autoCeremony.torahSummary && (
+                      <div className="leyning-stat-sub">{autoCeremony.torahSummary}</div>
+                    )}
+                  </div>
+                  <div className="leyning-stat">
+                    <div className="leyning-stat-label">Haftarah & Maftir</div>
+                    <div className="leyning-stat-value">
+                      {effectiveHaftarah || 'No Haftarah for this service'}
+                    </div>
+                    {autoCeremony.maftirVerses && (
+                      <div className="leyning-stat-sub">
+                        Maftir: {autoCeremony.maftirVerses}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {autoCeremony.specialNote && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      fontSize: 12.5,
+                      color: 'var(--brand-primary)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span>
+                      <Calendar size={13} style={{ verticalAlign: -2, marginRight: 5 }} />
+                      {autoCeremony.specialNote}
+                    </span>
+                    {!autoCeremony.isShabbat &&
+                      (serviceType === 'Shabbat Morning' ||
+                        serviceType === 'Shabbat Mincha' ||
+                        serviceType === 'Havdalah') && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() =>
+                            setCeremonyDate(autoCeremony.nearestShabbatIso)
+                          }
+                        >
+                          Snap Date to Shabbat ({autoCeremony.nearestShabbatIso})
+                        </button>
+                      )}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    marginTop: 10,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  {autoCeremony.aliyot.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setShowAliyot((prev) => !prev)}
+                    >
+                      {showAliyot ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      {showAliyot
+                        ? 'Hide Aliyot Breakdown'
+                        : `View All ${autoCeremony.aliyot.length} Aliyot & Maftir Verses`}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      if (!customOverrideOpen) {
+                        setCustomHebrewDate(effectiveHebrewDate);
+                        setCustomParasha(effectiveParasha);
+                        setCustomHaftarah(effectiveHaftarah);
+                      }
+                      setCustomOverrideOpen((prev) => !prev);
+                    }}
+                  >
+                    <Edit3 size={13} />
+                    {customOverrideOpen
+                      ? 'Use Auto-Calculated Values'
+                      : 'Override Portion Manually'}
+                  </button>
+                </div>
+
+                {showAliyot && autoCeremony.aliyot.length > 0 && (
+                  <div className="aliyot-list">
+                    {autoCeremony.aliyot.map((al) => (
+                      <div key={al.key} className="aliyah-row">
+                        <strong>{al.label}</strong>
+                        <span style={{ color: 'var(--ink-secondary)' }}>
+                          {al.verses}
+                          {al.verseCount ? ` (${al.verseCount}v)` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {customOverrideOpen && (
+                  <div className="form-row-3" style={{ marginTop: 12 }}>
+                    <div className="field">
+                      <label htmlFor="in-hdate-override">Hebrew Date Override</label>
+                      <input
+                        id="in-hdate-override"
+                        maxLength={80}
+                        value={customHebrewDate}
+                        onChange={(e) => setCustomHebrewDate(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="in-parasha-override">Torah Portion Override</label>
+                      <input
+                        id="in-parasha-override"
+                        maxLength={120}
+                        value={customParasha}
+                        onChange={(e) => setCustomParasha(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="in-haftarah-override">Haftarah Override</label>
+                      <input
+                        id="in-haftarah-override"
+                        maxLength={120}
+                        value={customHaftarah}
+                        onChange={(e) => setCustomHaftarah(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="field">
-                <label htmlFor="in-haftarah">Haftarah Citation</label>
-                <input
-                  id="in-haftarah"
-                  maxLength={120}
-                  placeholder="e.g., Judges 13:2–25"
-                  value={haftarah}
-                  onChange={(e) => setHaftarah(e.target.value)}
-                />
-              </div>
-            </div>
+            )}
 
             <div className="form-row-2">
               <div className="field">
@@ -631,7 +881,7 @@ export function IntakeSection({
                     onChange={(e) => setOnboardNow(e.target.checked)}
                   />
                   <span>
-                    Immediately onboard as an active student (creates student workspace, starter prayers & Torah checklist, ceremony calendar event, and parent/student portal invites)
+                    Immediately onboard as an active student (creates student workspace, starter prayers, real Maftir/Haftarah/Torah milestones, ceremony calendar event, and family invitations)
                   </span>
                 </label>
               </div>
@@ -685,12 +935,21 @@ export function IntakeSection({
                     </div>
                     <div className="item-meta">
                       <strong>{item.ceremonyDate}</strong>
+                      {item.hebrewDate && <span>({item.hebrewDate})</span>}
                       <span>· {item.serviceType}</span>
                       <span>· {item.parasha}</span>
-                      <span>· Hebrew: {item.hebrewReadingLevel}</span>
+                      {item.haftarah && <span>· Haftarah: {item.haftarah}</span>}
                     </div>
                   </div>
-                  <span className={`status-pill status-${item.status === 'converted' ? 'approved' : item.status === 'archived' ? 'cancelled' : 'submitted'}`}>
+                  <span
+                    className={`status-pill status-${
+                      item.status === 'converted'
+                        ? 'approved'
+                        : item.status === 'archived'
+                        ? 'cancelled'
+                        : 'submitted'
+                    }`}
+                  >
                     {item.status === 'converted'
                       ? 'Onboarded'
                       : item.status === 'archived'
@@ -722,7 +981,8 @@ export function IntakeSection({
                     )}
                     {item.familyLogistics && (
                       <p className="item-body" style={{ marginTop: 6 }}>
-                        <strong>Family & Sanctuary Logistics:</strong> {item.familyLogistics}
+                        <strong>Family & Sanctuary Logistics:</strong>{' '}
+                        {item.familyLogistics}
                       </p>
                     )}
                   </div>

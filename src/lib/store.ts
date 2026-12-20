@@ -35,6 +35,7 @@ import type {
   UserRole,
 } from '../types/models';
 import type { ShulCloudCandidateRow } from './shulcloud';
+import { lookupCeremonyInfo } from './jewishCalendar';
 
 export async function fetchTempleConfig(): Promise<TempleConfig | null> {
   const path = 'config/temple';
@@ -904,10 +905,19 @@ export async function onboardStudentWithStarterKit(
       });
     }
 
+    const autoCal = lookupCeremonyInfo(
+      studentData.ceremonyDate,
+      studentData.serviceType
+    );
+    const primaryAliyahVerses =
+      autoCal?.aliyot[0]?.verses || autoCal?.torahSummary || '';
+    const maftirVerses = autoCal?.maftirVerses || '';
+    const haftarahCitation = studentData.haftarah || autoCal?.haftarah || '';
+
     batch.set(doc(collection(db, `students/${studentId}/torahMilestones`)), {
       sectionType: 'aliyah',
       title: `${studentData.parasha} — Primary Aliyah`,
-      verses: '',
+      verses: primaryAliyahVerses.slice(0, 120),
       status: 'not_started',
       clergyApproved: false,
       leadRole: 'cantor',
@@ -920,10 +930,46 @@ export async function onboardStudentWithStarterKit(
       updatedAt: now,
     });
 
+    if (maftirVerses) {
+      batch.set(doc(collection(db, `students/${studentId}/torahMilestones`)), {
+        sectionType: 'maftir',
+        title: `${studentData.parasha} — Maftir`,
+        verses: maftirVerses.slice(0, 120),
+        status: 'not_started',
+        clergyApproved: false,
+        leadRole: 'cantor',
+        draftText: '',
+        clergyFeedback: '',
+        dueDate: '',
+        createdByUid: admin.uid,
+        createdByName: admin.displayName,
+        createdByRole: 'temple_admin',
+        updatedAt: now,
+      });
+    }
+
+    if (haftarahCitation) {
+      batch.set(doc(collection(db, `students/${studentId}/torahMilestones`)), {
+        sectionType: 'haftarah',
+        title: `Haftarah — ${studentData.parasha}`,
+        verses: haftarahCitation.slice(0, 120),
+        status: 'not_started',
+        clergyApproved: false,
+        leadRole: 'cantor',
+        draftText: '',
+        clergyFeedback: '',
+        dueDate: '',
+        createdByUid: admin.uid,
+        createdByName: admin.displayName,
+        createdByRole: 'temple_admin',
+        updatedAt: now,
+      });
+    }
+
     batch.set(doc(collection(db, `students/${studentId}/torahMilestones`)), {
       sectionType: 'dvar_torah',
       title: `D’var Torah — ${studentData.parasha}`,
-      verses: studentData.haftarah || '',
+      verses: (autoCal?.torahSummary || haftarahCitation).slice(0, 120),
       status: 'not_started',
       clergyApproved: false,
       leadRole: 'rabbi',

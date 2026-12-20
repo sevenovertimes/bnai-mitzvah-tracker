@@ -14,6 +14,7 @@ import {
   getWritableLevels,
   ROLE_META,
 } from '../lib/permissions';
+import { lookupCeremonyInfo } from '../lib/jewishCalendar';
 import type {
   AccessLevel,
   ActiveRole,
@@ -308,8 +309,26 @@ export function CalendarSection({
 
         <aside className="stack-list">
           <section className="surface-card">
-            <div className="card-header">
-              <h2 className="card-title">{selectedDate}</h2>
+            <div className="card-header" style={{ marginBottom: 8 }}>
+              <div>
+                <h2 className="card-title">{selectedDate}</h2>
+                {(() => {
+                  const info = lookupCeremonyInfo(selectedDate, 'Shabbat Morning');
+                  if (!info) return null;
+                  return (
+                    <div style={{ fontSize: 12.5, color: 'var(--brand-primary)', marginTop: 3 }}>
+                      <strong>{info.hebrewDateEn}</strong>{' '}
+                      <span className="hebrew-text">({info.hebrewDateHe})</span>
+                      {info.parashaEn && (
+                        <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>
+                          {info.parashaEn}
+                          {info.haftarah ? ` · Haftarah: ${info.haftarah}` : ''}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"

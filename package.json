@@ -11,6 +11,8 @@
     "lint:rules": "eslint firestore.rules"
   },
   "dependencies": {
+    "@hebcal/core": "^6.17.2",
+    "@hebcal/leyning": "^10.1.1",
     "firebase": "^11.6.1",
     "lucide-react": "^0.487.0",
     "react": "^19.1.0",

@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Shield, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { ACCESS_LEVEL_META, ROLE_META } from '../lib/permissions';
+import { lookupCeremonyInfo } from '../lib/jewishCalendar';
 import type {
   ActiveRole,
   RoleInvite,
@@ -64,7 +65,7 @@ export function PeopleSection({
   // Add Student form
   const [fullName, setFullName] = useState('');
   const [hebrewName, setHebrewName] = useState('');
-  const [ceremonyDate, setCeremonyDate] = useState('2027-06-12');
+  const [ceremonyDate, setCeremonyDate] = useState('2027-06-19');
   const [hebrewDate, setHebrewDate] = useState('');
   const [parasha, setParasha] = useState('');
   const [haftarah, setHaftarah] = useState('');
@@ -72,6 +73,11 @@ export function PeopleSection({
   const [assignedRabbiName, setAssignedRabbiName] = useState('');
   const [assignedCantorName, setAssignedCantorName] = useState('');
   const [familyContactNames, setFamilyContactNames] = useState('');
+
+  const autoStudentCal = useMemo(
+    () => lookupCeremonyInfo(ceremonyDate, serviceType),
+    [ceremonyDate, serviceType]
+  );
 
   // Invite form
   const [invEmail, setInvEmail] = useState('');
@@ -94,16 +100,19 @@ export function PeopleSection({
 
   async function handleStudentSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!fullName.trim() || !parasha.trim() || !ceremonyDate) return;
+    const resolvedParasha = parasha.trim() || autoStudentCal?.parashaEn || '';
+    const resolvedHebrewDate = hebrewDate.trim() || autoStudentCal?.hebrewDateEn || '';
+    const resolvedHaftarah = haftarah.trim() || autoStudentCal?.haftarah || '';
+    if (!fullName.trim() || !resolvedParasha || !ceremonyDate) return;
     setBusy(true);
     try {
       await onCreateStudent({
         fullName: fullName.trim(),
         hebrewName: hebrewName.trim(),
         ceremonyDate,
-        hebrewDate: hebrewDate.trim(),
-        parasha: parasha.trim(),
-        haftarah: haftarah.trim(),
+        hebrewDate: resolvedHebrewDate,
+        parasha: resolvedParasha,
+        haftarah: resolvedHaftarah,
         serviceType,
         assignedRabbiName: assignedRabbiName.trim(),
         assignedCantorName: assignedCantorName.trim(),
@@ -406,52 +415,20 @@ export function PeopleSection({
 
               <div className="form-row-2">
                 <div className="field">
-                  <label htmlFor="stu-date">Ceremony Date</label>
+                  <label htmlFor="stu-date">Ceremony Date *</label>
                   <input
                     id="stu-date"
                     type="date"
                     required
                     value={ceremonyDate}
-                    onChange={(e) => setCeremonyDate(e.target.value)}
+                    onChange={(e) => {
+                      setCeremonyDate(e.target.value);
+                      setHebrewDate('');
+                      setParasha('');
+                      setHaftarah('');
+                    }}
                   />
                 </div>
-                <div className="field">
-                  <label htmlFor="stu-hdate">Hebrew Date (optional)</label>
-                  <input
-                    id="stu-hdate"
-                    maxLength={80}
-                    placeholder="e.g., 7 Sivan 5787"
-                    value={hebrewDate}
-                    onChange={(e) => setHebrewDate(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="form-row-2">
-                <div className="field">
-                  <label htmlFor="stu-parasha">Torah Portion (Parasha)</label>
-                  <input
-                    id="stu-parasha"
-                    required
-                    maxLength={120}
-                    placeholder="e.g., Parashat Naso"
-                    value={parasha}
-                    onChange={(e) => setParasha(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="stu-haftarah">Haftarah</label>
-                  <input
-                    id="stu-haftarah"
-                    maxLength={120}
-                    placeholder="e.g., Judges 13:2–25"
-                    value={haftarah}
-                    onChange={(e) => setHaftarah(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="form-row-2">
                 <div className="field">
                   <label htmlFor="stu-service">Service Type</label>
                   <select
@@ -468,6 +445,22 @@ export function PeopleSection({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              {autoStudentCal && (
+                <div className="leyning-card" style={{ padding: '11px 13px', fontSize: 13 }}>
+                  <div>
+                    <strong>Hebrew Date:</strong> {autoStudentCal.hebrewDateEn}{' '}
+                    <span className="hebrew-text">({autoStudentCal.hebrewDateHe})</span>
+                  </div>
+                  <div style={{ marginTop: 3 }}>
+                    <strong>Torah Portion:</strong> {autoStudentCal.parashaEn}
+                    {autoStudentCal.haftarah ? ` · Haftarah: ${autoStudentCal.haftarah}` : ''}
+                  </div>
+                </div>
+              )}
+
+              <div className="form-row-2">
                 <div className="field">
                   <label htmlFor="stu-family">Parent / Guardian Names</label>
                   <input
