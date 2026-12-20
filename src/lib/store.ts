@@ -19,10 +19,14 @@ import { SAMPLE_CONGREGATION } from './sampleData';
 import type {
   ActiveRole,
   CalendarEvent,
+  IntakeSource,
+  IntakeStatus,
+  IntakeSubmission,
   MitzvahEntry,
   PrayerItem,
   RoleInvite,
   SharedNote,
+  ShulCloudConfig,
   Student,
   TempleConfig,
   TorahMilestone,
@@ -30,6 +34,7 @@ import type {
   UserProfile,
   UserRole,
 } from '../types/models';
+import type { ShulCloudCandidateRow } from './shulcloud';
 
 export async function fetchTempleConfig(): Promise<TempleConfig | null> {
   const path = 'config/temple';
@@ -768,4 +773,329 @@ export async function seedSampleCongregation(adminProfile: UserProfile): Promise
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'students (seed batch)');
   }
+}
+
+// --- Intake Submissions & Onboarding ---
+
+export function subscribeIntakes(
+  role: UserRole,
+  uid: string,
+  onChange: (items: IntakeSubmission[]) => void
+): Unsubscribe {
+  if (!uid) {
+    onChange([]);
+    return () => {};
+  }
+  const q = isStaffRole(role)
+    ? collection(db, 'intakeSubmissions')
+    : query(collection(db, 'intakeSubmissions'), where('submittedByUid', '==', uid));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<IntakeSubmission, 'id'>),
+        }))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onChange(list);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'intakeSubmissions')
+  );
+}
+
+export async function submitIntakeRecord(
+  data: Omit<IntakeSubmission, 'id' | 'createdAt' | 'updatedAt'>
+): Promise<string> {
+  const now = new Date().toISOString();
+  try {
+    const ref = await addDoc(collection(db, 'intakeSubmissions'), {
+      ...data,
+      createdAt: now,
+      updatedAt: now,
+    });
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'intakeSubmissions');
+  }
+}
+
+export async function updateIntakeRecord(
+  intakeId: string,
+  patch: Partial<Omit<IntakeSubmission, 'id'>>
+): Promise<void> {
+  const path = `intakeSubmissions/${intakeId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteIntakeRecord(intakeId: string): Promise<void> {
+  const path = `intakeSubmissions/${intakeId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+function parseEmailList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[,\s;]+/)
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+}
+
+export async function onboardStudentWithStarterKit(
+  admin: UserProfile,
+  studentData: Omit<Student, 'id' | 'createdAt' | 'updatedAt' | 'createdByUid'>,
+  options: {
+    autoSeedChecklist: boolean;
+    autoCreateInvites: boolean;
+    intakeIdToMarkConverted?: string;
+    mitzvahIdeas?: string;
+    familyLogistics?: string;
+  }
+): Promise<string> {
+  const now = new Date().toISOString();
+  const batch = writeBatch(db);
+  const stuRef = doc(collection(db, 'students'));
+  const studentId = stuRef.id;
+
+  batch.set(stuRef, {
+    ...studentData,
+    createdByUid: admin.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  if (options.autoSeedChecklist) {
+    const starterPrayers: Array<{
+      title: string;
+      hebrewTitle: string;
+      category: PrayerItem['category'];
+    }> = [
+      { title: 'Barechu', hebrewTitle: 'בָּרְכוּ', category: 'Shacharit' },
+      { title: "Shema & V'ahavta", hebrewTitle: 'שְׁמַע וְאָהַבְתָּ', category: 'Shacharit' },
+      { title: 'Torah Blessings (Before & After)', hebrewTitle: 'בִּרְכוֹת הַתּוֹרָה', category: 'Torah Service' },
+      { title: 'Haftarah Blessings', hebrewTitle: 'בִּרְכוֹת הַהַפְטָרָה', category: 'Chanting' },
+    ];
+    for (const pr of starterPrayers) {
+      batch.set(doc(collection(db, `students/${studentId}/prayers`)), {
+        title: pr.title,
+        hebrewTitle: pr.hebrewTitle,
+        category: pr.category,
+        status: 'not_started',
+        clergyApproved: false,
+        studentConfidence: 1,
+        practiceCount: 0,
+        studentNotes: '',
+        createdByUid: admin.uid,
+        createdByName: admin.displayName,
+        createdByRole: 'temple_admin',
+        updatedAt: now,
+      });
+    }
+
+    batch.set(doc(collection(db, `students/${studentId}/torahMilestones`)), {
+      sectionType: 'aliyah',
+      title: `${studentData.parasha} — Primary Aliyah`,
+      verses: '',
+      status: 'not_started',
+      clergyApproved: false,
+      leadRole: 'cantor',
+      draftText: '',
+      clergyFeedback: '',
+      dueDate: '',
+      createdByUid: admin.uid,
+      createdByName: admin.displayName,
+      createdByRole: 'temple_admin',
+      updatedAt: now,
+    });
+
+    batch.set(doc(collection(db, `students/${studentId}/torahMilestones`)), {
+      sectionType: 'dvar_torah',
+      title: `D’var Torah — ${studentData.parasha}`,
+      verses: studentData.haftarah || '',
+      status: 'not_started',
+      clergyApproved: false,
+      leadRole: 'rabbi',
+      draftText: '',
+      clergyFeedback: '',
+      dueDate: '',
+      createdByUid: admin.uid,
+      createdByName: admin.displayName,
+      createdByRole: 'temple_admin',
+      updatedAt: now,
+    });
+
+    batch.set(doc(collection(db, `students/${studentId}/calendarEvents`)), {
+      title: `${studentData.fullName} B’nai Mitzvah Service`,
+      eventType: 'ceremony',
+      eventDate: studentData.ceremonyDate,
+      startTime: studentData.serviceType === 'Shabbat Mincha' ? '17:00' : '10:00',
+      endTime: studentData.serviceType === 'Shabbat Mincha' ? '18:45' : '12:15',
+      location: 'Main Sanctuary',
+      description: `${studentData.serviceType} — ${studentData.parasha}`,
+      accessLevel: 'student_visible',
+      studentName: studentData.fullName,
+      createdByUid: admin.uid,
+      createdByName: admin.displayName,
+      createdByRole: 'temple_admin',
+      updatedAt: now,
+    });
+
+    if (options.mitzvahIdeas?.trim()) {
+      batch.set(doc(collection(db, `students/${studentId}/mitzvahProjects`)), {
+        entryType: 'proposal',
+        title: 'Initial Mitzvah Project Ideas (From Intake)',
+        organization: '',
+        description: options.mitzvahIdeas.trim().slice(0, 2500),
+        hoursLogged: 0,
+        targetHours: 18,
+        entryDate: now.slice(0, 10),
+        status: 'planned',
+        clergyApproved: false,
+        createdByUid: admin.uid,
+        createdByName: admin.displayName,
+        createdByRole: 'temple_admin',
+        updatedAt: now,
+      });
+    }
+
+    if (options.familyLogistics?.trim()) {
+      batch.set(doc(collection(db, `students/${studentId}/notes`)), {
+        title: 'Family & Sanctuary Logistics (From Intake)',
+        body: options.familyLogistics.trim().slice(0, 3000),
+        category: 'logistics',
+        accessLevel: 'family_team',
+        createdByUid: admin.uid,
+        createdByName: admin.displayName,
+        createdByRole: 'temple_admin',
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+
+  if (options.autoCreateInvites) {
+    const parentEmails = parseEmailList(studentData.parentEmails);
+    for (const email of parentEmails) {
+      batch.set(doc(db, 'invites', email), {
+        email,
+        displayName: studentData.familyContactNames || email,
+        role: 'parent',
+        title: 'Parent / Guardian',
+        assignedStudentIds: [studentId],
+        invitedByUid: admin.uid,
+        invitedByName: admin.displayName,
+        createdAt: now,
+      });
+    }
+    const stuEmail = parseEmailList(studentData.studentEmail)[0];
+    if (stuEmail && !parentEmails.includes(stuEmail)) {
+      batch.set(doc(db, 'invites', stuEmail), {
+        email: stuEmail,
+        displayName: studentData.fullName,
+        role: 'student',
+        title: "B'nai Mitzvah Student",
+        assignedStudentIds: [studentId],
+        invitedByUid: admin.uid,
+        invitedByName: admin.displayName,
+        createdAt: now,
+      });
+    }
+  }
+
+  if (options.intakeIdToMarkConverted) {
+    batch.update(doc(db, 'intakeSubmissions', options.intakeIdToMarkConverted), {
+      status: 'converted' as IntakeStatus,
+      convertedStudentId: studentId,
+      updatedAt: now,
+    });
+  }
+
+  try {
+    await batch.commit();
+    return studentId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'students (onboard batch)');
+  }
+}
+
+// --- ShulCloud Config & Batch Import ---
+
+export function subscribeShulCloudConfig(
+  onChange: (cfg: ShulCloudConfig | null) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'config', 'shulcloud'),
+    (snap) => {
+      onChange(snap.exists() ? (snap.data() as ShulCloudConfig) : null);
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, 'config/shulcloud')
+  );
+}
+
+export async function saveShulCloudConfig(
+  adminUid: string,
+  cfg: Omit<ShulCloudConfig, 'updatedByUid' | 'updatedAt'>
+): Promise<void> {
+  const path = 'config/shulcloud';
+  try {
+    await setDoc(doc(db, 'config', 'shulcloud'), {
+      ...cfg,
+      updatedByUid: adminUid,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function importShulCloudCandidates(
+  admin: UserProfile,
+  candidates: ShulCloudCandidateRow[],
+  options: {
+    source: IntakeSource;
+    autoSeedChecklist: boolean;
+    autoCreateInvites: boolean;
+  }
+): Promise<number> {
+  let imported = 0;
+  for (const row of candidates) {
+    await onboardStudentWithStarterKit(
+      admin,
+      {
+        fullName: row.fullName,
+        hebrewName: row.hebrewName,
+        ceremonyDate: row.ceremonyDate,
+        hebrewDate: row.hebrewDate,
+        parasha: row.parasha,
+        haftarah: row.haftarah,
+        serviceType: row.serviceType,
+        assignedRabbiName: row.assignedRabbiName,
+        assignedCantorName: row.assignedCantorName,
+        familyContactNames: row.parentNames,
+        parentEmails: row.parentEmails,
+        studentEmail: row.studentEmail,
+        shulcloudAccountId: row.shulcloudAccountId,
+        shulcloudPersonId: row.shulcloudPersonId,
+        intakeSource: options.source,
+      },
+      {
+        autoSeedChecklist: options.autoSeedChecklist,
+        autoCreateInvites: options.autoCreateInvites,
+      }
+    );
+    imported++;
+  }
+  return imported;
 }

@@ -8,6 +8,8 @@ export type UserRole =
 
 export type ActiveRole = Exclude<UserRole, 'pending'>;
 
+export type PortalMode = 'admin' | 'family' | 'intake';
+
 export type AccessLevel =
   | 'student_visible'
   | 'family_team'
@@ -20,6 +22,20 @@ export type ServiceType =
   | 'Havdalah'
   | 'Monday/Thursday Morning'
   | 'Rosh Chodesh';
+
+export type HebrewReadingLevel =
+  | 'beginner'
+  | 'developing'
+  | 'proficient'
+  | 'fluent';
+
+export type IntakeStatus = 'submitted' | 'in_review' | 'converted' | 'archived';
+
+export type IntakeSource =
+  | 'manual'
+  | 'intake_form'
+  | 'shulcloud_csv'
+  | 'shulcloud_api';
 
 export type PrayerCategory =
   | 'Shacharit'
@@ -97,6 +113,17 @@ export interface TempleConfig {
   createdAt: string;
 }
 
+export interface ShulCloudConfig {
+  shulcloudDomain: string;
+  syncProxyUrl?: string;
+  autoCreateInvites: boolean;
+  autoSeedChecklist: boolean;
+  lastSyncedAt?: string;
+  lastSyncSummary?: string;
+  updatedByUid: string;
+  updatedAt: string;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -120,6 +147,41 @@ export interface RoleInvite {
   createdAt: string;
 }
 
+export interface IntakeSubmission {
+  id: string;
+  studentFullName: string;
+  studentHebrewName?: string;
+  studentPronouns?: string;
+  studentDob?: string;
+  studentEmail?: string;
+  schoolGrade?: string;
+  ceremonyDate: string;
+  hebrewDate?: string;
+  serviceType: ServiceType;
+  parasha: string;
+  haftarah?: string;
+  preferredRabbi?: string;
+  preferredCantor?: string;
+  parent1Name: string;
+  parent1Email: string;
+  parent2Name?: string;
+  parent2Email?: string;
+  primaryPhone?: string;
+  hebrewReadingLevel: HebrewReadingLevel;
+  learningNotes?: string;
+  mitzvahIdeas?: string;
+  familyLogistics?: string;
+  shulcloudAccountId?: string;
+  shulcloudPersonId?: string;
+  status: IntakeStatus;
+  convertedStudentId?: string;
+  submittedByUid: string;
+  submittedByEmail: string;
+  submittedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Student {
   id: string;
   fullName: string;
@@ -132,6 +194,13 @@ export interface Student {
   assignedRabbiName?: string;
   assignedCantorName?: string;
   familyContactNames?: string;
+  studentEmail?: string;
+  parentEmails?: string;
+  hebrewReadingLevel?: HebrewReadingLevel;
+  learningNotes?: string;
+  shulcloudAccountId?: string;
+  shulcloudPersonId?: string;
+  intakeSource?: IntakeSource;
   createdByUid: string;
   createdAt: string;
   updatedAt: string;
@@ -238,6 +307,9 @@ export interface SharedNote {
 }
 
 export type AppSection =
+  | 'cohort'
+  | 'intake'
+  | 'shulcloud'
   | 'overview'
   | 'prayers'
   | 'torah'

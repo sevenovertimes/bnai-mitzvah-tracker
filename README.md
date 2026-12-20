@@ -1,40 +1,29 @@
 # Dor L'Dor — B'nai Mitzvah Preparation Hub
 
-A collaborative B'nai Mitzvah preparation platform designed for congregations, enabling **multiple rabbis, cantors, temple administrators, parents/guardians, and students** to coordinate preparation with role-scoped multi-level access.
+A collaborative B'nai Mitzvah preparation platform designed for congregations, enabling **multiple rabbis, cantors, temple administrators, parents/guardians, and students** to coordinate preparation with dedicated Admin and Student/Parent portals, a shareable Intake site, and ShulCloud integration.
 
 ## Live Application
 
-Published via GitHub Pages at:
-`https://sevenovertimes.com/bnai-mitzvah-tracker/`
+- **Main Portal**: `https://sevenovertimes.com/bnai-mitzvah-tracker/`
+- **Shareable B'nai Mitzvah Intake Site**: `https://sevenovertimes.com/bnai-mitzvah-tracker/?view=intake`
+- **Student / Parent Portal**: `https://sevenovertimes.com/bnai-mitzvah-tracker/?view=family`
 
 ## Key Features
 
-- **Prayers & Blessings Tracker**: Organize prayers by service section (*Shacharit*, *Torah Service*, *Musaf*, *Blessings*, *Chanting*) with Hebrew titles, daily practice logging, 1–5 student confidence ratings, and clergy sign-off.
-- **Torah Portion & D'var Torah Workspace**: Track Aliyot, Maftir, Haftarah, and trope milestones alongside an inline editable D'var Torah draft and Rabbi/Cantor commentary.
-- **Tutoring & Mentoring Sessions**: Log and schedule Rabbi/Cantor sessions with attendance tracking, homework assignments, and visibility levels (`Student & Team`, `Parents & Clergy`, `Clergy & Admin`, `Temple Admin Only`).
-- **Mitzvah Project Tracker**: Track service hour progress toward a Chai goal, project proposals, volunteer hours logs, reflections, and clergy approvals.
-- **Unified Preparation Calendar**: Interactive monthly calendar and day agenda combining student-specific rehearsals, tutoring, deadlines, and congregation-wide Shabbat events.
-- **Multi-Level Access Control**:
-  - **Temple Admin**: Congregation-wide oversight, student onboarding, collaborator invitations, pending access approvals, and `Temple Admin Only` notes/events.
-  - **Rabbi & Cantor**: Congregation-wide student mentoring, clergy approvals, and `Clergy & Admin` confidential notes.
-  - **Parent / Guardian**: Strictly scoped to their linked child(ren), able to log practice/hours, add family schedule events, and read/write `Student & Team` and `Parents & Clergy` notes.
-  - **Student**: Strictly scoped to their own workspace, able to log prayer practice & confidence, draft their D'var Torah, record mitzvah hours/reflections, and view `Student & Team` content only.
+- **Dedicated Admin & Clergy View**: Congregation-wide **Cohort Dashboard** showing all B'nai Mitzvah students, ceremony countdowns, Torah portions, assigned clergy, pending intakes, and ShulCloud sync status—with a one-click **Student / Parent View** toggle to inspect the exact family experience.
+- **Dedicated Student & Parent Portal**: Streamlined, distraction-free portal tailored for families and students (My Journey, Prayers, Torah & D'var Torah, Tutoring & Homework, Mitzvah Project, Family Calendar, Messages & Notes, and Family Intake Form).
+- **B'nai Mitzvah Intake Portal (`?view=intake`)**: Captures starting details—student English/Hebrew names, ceremony date, service type, Parasha/Haftarah, parent contacts, Hebrew reading level, learning accommodations, mitzvah project ideas, family logistics, and ShulCloud IDs. Temple Admins can review submissions and onboard students with one click (auto-generating starter prayers, Torah milestones, ceremony calendar event, and Parent/Student portal invitations).
+- **ShulCloud Integration**:
+  - **CSV Import**: Upload ShulCloud People / Lifecycles exports with automatic column mapping, B'nai Mitzvah date-range filtering, duplicate detection by ShulCloud Person ID, and optional starter checklist + family invite creation.
+  - **ShulCloud API Connector**: Step-by-step setup for ShulCloud's `accountList` API keys (`Admin > My Lists > SC API Keys`) with secure HTTPS sync proxy support (never storing ShulCloud API secrets in browser code).
+  - **Export Back**: Download a ShulCloud-ready cohort CSV or a standard `.ics` iCalendar feed of ceremonies, rehearsals, and events.
+- **Multi-Level Access Control**: Strictly enforced in Firestore Security Rules across 5 roles (`Temple Admin`, `Rabbi`, `Cantor`, `Parent / Guardian`, `Student`) and 4 data tiers (`Student & Team`, `Parents & Clergy`, `Clergy & Admin`, `Temple Admin Only`).
 
 ## Local Development
 
 ```bash
 bun install
 bun run dev
-```
-
-Build for production:
-
-```bash
 bun run build
-```
-
-Lint Firestore security rules:
-
-```bash
 bun run lint:rules
 ```

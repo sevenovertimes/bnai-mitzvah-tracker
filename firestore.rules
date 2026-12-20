@@ -2,9 +2,11 @@ rules_version = '2';
 
 // Assumed Data Model:
 // - /config/temple: { congregationName: string (<=120), founderUid: string (<=128, immutable), createdAt: string (<=40, immutable) }
-// - /users/{userId}: { uid: string (==userId, immutable), email: string (<=200, immutable), displayName: string (<=120), role: enum(temple_admin|rabbi|cantor|parent|student|pending), title?: string (<=80), assignedStudentIds: list<string> (<=25, unique), createdAt: string (<=40, immutable), updatedAt: string (<=40) }
+// - /config/shulcloud: { shulcloudDomain: string (<=160), syncProxyUrl?: https URL (<=500), autoCreateInvites: bool, autoSeedChecklist: bool, lastSyncedAt?: string (<=40), lastSyncSummary?: string (<=200), updatedByUid: string (<=128), updatedAt: string (<=40) }
+// - /users/{userId}: { uid: string (==userId, immutable), email: string (<=200, lowercased, immutable), displayName: string (<=120), role: enum(temple_admin|rabbi|cantor|parent|student|pending), title?: string (<=80), assignedStudentIds: list<string> (<=25, unique), createdAt: string (<=40, immutable), updatedAt: string (<=40) }
 // - /invites/{emailLower}: { email: string (==emailLower, lowercased, <=200), displayName?: string (<=120), role: enum(temple_admin|rabbi|cantor|parent|student), title?: string (<=80), assignedStudentIds: list<string> (<=25, unique), invitedByUid: string (<=128), invitedByName?: string (<=120), createdAt: string (<=40) }
-// - /students/{studentId}: { fullName: string (<=120), hebrewName?: string (<=120), ceremonyDate: YYYY-MM-DD, hebrewDate?: string (<=80), parasha: string (<=120), haftarah?: string (<=120), serviceType: enum, assignedRabbiName?: string (<=120), assignedCantorName?: string (<=120), familyContactNames?: string (<=160), createdByUid: string (<=128, immutable), createdAt: string (<=40, immutable), updatedAt: string (<=40) }
+// - /intakeSubmissions/{intakeId}: starting B'nai Mitzvah intake records submitted by families or admins with student, ceremony, parent contact, reading level, and optional ShulCloud IDs
+// - /students/{studentId}: core B'nai Mitzvah student profiles including optional ShulCloud IDs, reading level, and intake source
 // - /students/{studentId}/prayers/{prayerId}: prayer mastery items with studentConfidence (1..5), practiceCount (0..1000), clergyApproved (bool)
 // - /students/{studentId}/torahMilestones/{milestoneId}: Aliyah/Maftir/Haftarah/Trope/D'var Torah milestones with draftText and clergyFeedback
 // - /students/{studentId}/tutoringSessions/{sessionId}: tutoring logs scoped by accessLevel (student_visible|family_team|clergy_only|admin_only)
@@ -15,8 +17,10 @@ rules_version = '2';
 //
 // Access Matrix:
 // - /config/temple: get: authenticated; list: denied; create: bootstrap admin only (once); update: temple_admin (founderUid/createdAt immutable); delete: denied
-// - /users/{userId}: get: owner or temple_admin; list: temple_admin only; create: self (pending, or bootstrap admin as temple_admin, or exact verified invite match); update: owner (displayName, updatedAt only) or temple_admin (role/assignedStudentIds/title/displayName/updatedAt); delete: temple_admin (cannot delete self)
+// - /config/shulcloud: get/create/update: temple_admin only; list/delete: denied
+// - /users/{userId}: get: owner or temple_admin; list: temple_admin only; create: self (pending, or bootstrap admin as temple_admin, or exact verified invite match); update: owner (displayName, updatedAt only) or temple_admin; delete: temple_admin (cannot delete self)
 // - /invites/{emailLower}: get: temple_admin or verified email owner; list/create/update/delete: temple_admin only (email immutable on update)
+// - /intakeSubmissions/{intakeId}: get/list: staff or submitter (submittedByUid == request.auth.uid); create: verified signed-in user (status=='submitted' unless temple_admin); update: temple_admin or submitter while status=='submitted' (status/convertedStudentId locked); delete: temple_admin
 // - /students/{studentId}: get: staff or assigned parent/student; list: staff only; create/update/delete: temple_admin
 // - /students/{studentId}/prayers/{prayerId}: read: staff or assigned parent/student; create: staff or assigned parent (unapproved, no approvedByName); update: staff (full) or assigned parent/student (studentConfidence, practiceCount, studentNotes, updatedAt only); delete: staff
 // - /students/{studentId}/torahMilestones/{milestoneId}: read: staff or assigned parent/student; create: staff or assigned parent (unapproved, no clergyFeedback); update: staff (full) or assigned parent/student (draftText, updatedAt only); delete: staff
@@ -157,6 +161,16 @@ service cloud.firestore {
         && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
     }
 
+    function isOptionalEmail(data, field) {
+      return !(field in data)
+        || (data[field] is string && (data[field] == '' || isValidEmail(data[field])));
+    }
+
+    function isOptionalHttpsUrl(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string && (data[field] == '' || (data[field].size() <= maxLen && data[field].matches("^https://.*"))));
+    }
+
     function isValidStudentIdList(ids) {
       return ids is list
         && ids.size() <= 25
@@ -175,6 +189,22 @@ service cloud.firestore {
         && isNonEmptyString(data.congregationName, 120)
         && isNonEmptyString(data.founderUid, 128)
         && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidShulCloudConfig(data) {
+      return data.keys().hasAll(['shulcloudDomain', 'autoCreateInvites', 'autoSeedChecklist', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly([
+          'shulcloudDomain', 'syncProxyUrl', 'autoCreateInvites', 'autoSeedChecklist',
+          'lastSyncedAt', 'lastSyncSummary', 'updatedByUid', 'updatedAt'
+        ])
+        && isNonEmptyString(data.shulcloudDomain, 160)
+        && isOptionalHttpsUrl(data, 'syncProxyUrl', 500)
+        && data.autoCreateInvites is bool
+        && data.autoSeedChecklist is bool
+        && isOptionalString(data, 'lastSyncedAt', 40)
+        && isOptionalString(data, 'lastSyncSummary', 200)
+        && isNonEmptyString(data.updatedByUid, 128)
+        && isNonEmptyString(data.updatedAt, 40);
     }
 
     function isValidUserProfile(data) {
@@ -206,11 +236,62 @@ service cloud.firestore {
         && isNonEmptyString(data.createdAt, 40);
     }
 
+    function isValidIntakeSubmission(data) {
+      return data.keys().hasAll([
+          'studentFullName', 'ceremonyDate', 'serviceType', 'parasha',
+          'parent1Name', 'parent1Email', 'hebrewReadingLevel', 'status',
+          'submittedByUid', 'submittedByEmail', 'submittedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studentFullName', 'studentHebrewName', 'studentPronouns', 'studentDob',
+          'studentEmail', 'schoolGrade', 'ceremonyDate', 'hebrewDate', 'serviceType',
+          'parasha', 'haftarah', 'preferredRabbi', 'preferredCantor',
+          'parent1Name', 'parent1Email', 'parent2Name', 'parent2Email', 'primaryPhone',
+          'hebrewReadingLevel', 'learningNotes', 'mitzvahIdeas', 'familyLogistics',
+          'shulcloudAccountId', 'shulcloudPersonId', 'status', 'convertedStudentId',
+          'submittedByUid', 'submittedByEmail', 'submittedByName', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.studentFullName, 120)
+        && isOptionalString(data, 'studentHebrewName', 120)
+        && isOptionalString(data, 'studentPronouns', 40)
+        && isOptionalIsoDate(data, 'studentDob')
+        && isOptionalEmail(data, 'studentEmail')
+        && isOptionalString(data, 'schoolGrade', 60)
+        && isIsoDate(data.ceremonyDate)
+        && isOptionalString(data, 'hebrewDate', 80)
+        && data.serviceType in ['Shabbat Morning', 'Shabbat Mincha', 'Havdalah', 'Monday/Thursday Morning', 'Rosh Chodesh']
+        && isNonEmptyString(data.parasha, 120)
+        && isOptionalString(data, 'haftarah', 120)
+        && isOptionalString(data, 'preferredRabbi', 120)
+        && isOptionalString(data, 'preferredCantor', 120)
+        && isNonEmptyString(data.parent1Name, 120)
+        && isValidEmail(data.parent1Email)
+        && isOptionalString(data, 'parent2Name', 120)
+        && isOptionalEmail(data, 'parent2Email')
+        && isOptionalString(data, 'primaryPhone', 40)
+        && data.hebrewReadingLevel in ['beginner', 'developing', 'proficient', 'fluent']
+        && isOptionalString(data, 'learningNotes', 1500)
+        && isOptionalString(data, 'mitzvahIdeas', 1500)
+        && isOptionalString(data, 'familyLogistics', 1500)
+        && isOptionalString(data, 'shulcloudAccountId', 64)
+        && isOptionalString(data, 'shulcloudPersonId', 64)
+        && data.status in ['submitted', 'in_review', 'converted', 'archived']
+        && isOptionalString(data, 'convertedStudentId', 128)
+        && isNonEmptyString(data.submittedByUid, 128)
+        && isValidEmail(data.submittedByEmail)
+        && data.submittedByEmail == data.submittedByEmail.lower()
+        && isNonEmptyString(data.submittedByName, 120)
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
     function isValidStudent(data) {
       return data.keys().hasAll(['fullName', 'ceremonyDate', 'parasha', 'serviceType', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'fullName', 'hebrewName', 'ceremonyDate', 'hebrewDate', 'parasha', 'haftarah',
           'serviceType', 'assignedRabbiName', 'assignedCantorName', 'familyContactNames',
+          'studentEmail', 'parentEmails', 'hebrewReadingLevel', 'learningNotes',
+          'shulcloudAccountId', 'shulcloudPersonId', 'intakeSource',
           'createdByUid', 'createdAt', 'updatedAt'
         ])
         && isNonEmptyString(data.fullName, 120)
@@ -223,6 +304,13 @@ service cloud.firestore {
         && isOptionalString(data, 'assignedRabbiName', 120)
         && isOptionalString(data, 'assignedCantorName', 120)
         && isOptionalString(data, 'familyContactNames', 160)
+        && isOptionalEmail(data, 'studentEmail')
+        && isOptionalString(data, 'parentEmails', 320)
+        && (!('hebrewReadingLevel' in data) || data.hebrewReadingLevel in ['beginner', 'developing', 'proficient', 'fluent'])
+        && isOptionalString(data, 'learningNotes', 1500)
+        && isOptionalString(data, 'shulcloudAccountId', 64)
+        && isOptionalString(data, 'shulcloudPersonId', 64)
+        && (!('intakeSource' in data) || data.intakeSource in ['manual', 'intake_form', 'shulcloud_csv', 'shulcloud_api'])
         && isNonEmptyString(data.createdByUid, 128)
         && isNonEmptyString(data.createdAt, 40)
         && isNonEmptyString(data.updatedAt, 40);
@@ -398,6 +486,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /config/shulcloud {
+      allow get: if isTempleAdmin();
+      allow list: if false;
+      allow create, update: if isTempleAdmin()
+        && isValidShulCloudConfig(request.resource.data)
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if false;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) || isTempleAdmin();
       allow list: if isTempleAdmin();
@@ -445,6 +542,37 @@ service cloud.firestore {
         && isValidInvite(request.resource.data, emailLower)
         && areImmutableFieldsUnchanged(['email'])
         && request.resource.data.invitedByUid == request.auth.uid;
+      allow delete: if isTempleAdmin();
+    }
+
+    match /intakeSubmissions/{intakeId} {
+      allow get, list: if isStaff()
+        || (isAuthenticated() && resource.data.submittedByUid == request.auth.uid);
+
+      allow create: if hasVerifiedEmail()
+        && isValidIntakeSubmission(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && request.resource.data.submittedByEmail == request.auth.token.get('email', '').lower()
+        && (
+          isTempleAdmin()
+          || (
+            request.resource.data.status == 'submitted'
+            && request.resource.data.get('convertedStudentId', '') == ''
+          )
+        );
+
+      allow update: if isAuthenticated()
+        && isValidIntakeSubmission(request.resource.data)
+        && areImmutableFieldsUnchanged(['submittedByUid', 'submittedByEmail', 'submittedByName', 'createdAt'])
+        && (
+          isTempleAdmin()
+          || (
+            resource.data.submittedByUid == request.auth.uid
+            && resource.data.status == 'submitted'
+            && areImmutableFieldsUnchanged(['submittedByUid', 'submittedByEmail', 'submittedByName', 'createdAt', 'status', 'convertedStudentId'])
+          )
+        );
+
       allow delete: if isTempleAdmin();
     }
 

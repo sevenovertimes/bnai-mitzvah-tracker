@@ -5,585 +5,258 @@
       "description": "Congregation metadata and founding administrator record created once during initial setup.",
       "type": "object",
       "properties": {
-        "congregationName": {
-          "type": "string",
-          "description": "Display name of the synagogue or congregation",
-          "maxLength": 120
-        },
-        "founderUid": {
-          "type": "string",
-          "description": "Immutable Firebase Auth UID of the founding temple administrator",
-          "maxLength": 128
-        },
-        "createdAt": {
-          "type": "string",
-          "description": "ISO 8601 timestamp when the temple workspace was initialized",
-          "maxLength": 40
-        }
+        "congregationName": { "type": "string", "maxLength": 120 },
+        "founderUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["congregationName", "founderUid", "createdAt"]
     },
-    "UserProfile": {
-      "title": "User Profile",
-      "description": "Role-bearing profile for every authenticated member (temple admin, rabbi, cantor, parent, student, or pending).",
+    "ShulCloudConfig": {
+      "title": "ShulCloud Integration Settings",
+      "description": "Admin-only non-secret ShulCloud domain, optional secure sync proxy URL, and import preferences.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "description": "Firebase Auth UID matching document ID",
-          "maxLength": 128
-        },
-        "email": {
-          "type": "string",
-          "description": "Lowercased Google account email",
-          "maxLength": 200
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Full display name shown on authored entries",
-          "maxLength": 120
-        },
-        "role": {
-          "type": "string",
-          "description": "Access role determining permissions across congregation data",
-          "enum": ["temple_admin", "rabbi", "cantor", "parent", "student", "pending"]
-        },
-        "title": {
-          "type": "string",
-          "description": "Optional honorific or title (e.g., Senior Rabbi, Cantor, Education Director)",
-          "maxLength": 80
-        },
-        "assignedStudentIds": {
-          "type": "array",
-          "description": "Student document IDs accessible to parent or student accounts",
-          "items": { "type": "string" }
-        },
-        "createdAt": {
-          "type": "string",
-          "description": "ISO 8601 creation timestamp",
-          "maxLength": 40
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "ISO 8601 last update timestamp",
-          "maxLength": 40
-        }
+        "shulcloudDomain": { "type": "string", "maxLength": 160 },
+        "syncProxyUrl": { "type": "string", "maxLength": 500 },
+        "autoCreateInvites": { "type": "boolean" },
+        "autoSeedChecklist": { "type": "boolean" },
+        "lastSyncedAt": { "type": "string", "maxLength": 40 },
+        "lastSyncSummary": { "type": "string", "maxLength": 200 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["shulcloudDomain", "autoCreateInvites", "autoSeedChecklist", "updatedByUid", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Role-bearing profile for every authenticated member.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["temple_admin", "rabbi", "cantor", "parent", "student", "pending"] },
+        "title": { "type": "string", "maxLength": 80 },
+        "assignedStudentIds": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["uid", "email", "displayName", "role", "assignedStudentIds", "createdAt", "updatedAt"]
     },
     "RoleInvite": {
       "title": "Role Invite",
-      "description": "Pre-authorized email invitation created by a temple administrator granting a specific role and student scope.",
+      "description": "Pre-authorized email invitation created by a temple administrator.",
       "type": "object",
       "properties": {
-        "email": {
-          "type": "string",
-          "description": "Lowercased email address matching document ID",
-          "maxLength": 200
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Expected display name of the invited person",
-          "maxLength": 120
-        },
-        "role": {
-          "type": "string",
-          "description": "Assigned role upon sign-in",
-          "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"]
-        },
-        "title": {
-          "type": "string",
-          "description": "Optional title for clergy or staff",
-          "maxLength": 80
-        },
-        "assignedStudentIds": {
-          "type": "array",
-          "description": "Student IDs granted to invited parent or student",
-          "items": { "type": "string" }
-        },
-        "invitedByUid": {
-          "type": "string",
-          "description": "UID of the temple admin who created the invite",
-          "maxLength": 128
-        },
-        "invitedByName": {
-          "type": "string",
-          "description": "Name of the temple admin who created the invite",
-          "maxLength": 120
-        },
-        "createdAt": {
-          "type": "string",
-          "description": "ISO 8601 creation timestamp",
-          "maxLength": 40
-        }
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"] },
+        "title": { "type": "string", "maxLength": 80 },
+        "assignedStudentIds": { "type": "array", "items": { "type": "string" } },
+        "invitedByUid": { "type": "string", "maxLength": 128 },
+        "invitedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["email", "role", "assignedStudentIds", "invitedByUid", "createdAt"]
     },
-    "Student": {
-      "title": "B'nai Mitzvah Student",
-      "description": "Core student profile for a B'nai Mitzvah candidate, containing non-private preparation metadata.",
+    "IntakeSubmission": {
+      "title": "B'nai Mitzvah Intake Submission",
+      "description": "Starting preparation intake record submitted by an admin or family before or during student onboarding.",
       "type": "object",
       "properties": {
-        "fullName": {
-          "type": "string",
-          "description": "Student's full English name",
-          "maxLength": 120
-        },
-        "hebrewName": {
-          "type": "string",
-          "description": "Student's Hebrew name",
-          "maxLength": 120
-        },
-        "ceremonyDate": {
-          "type": "string",
-          "description": "Scheduled B'nai Mitzvah date in YYYY-MM-DD format",
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "hebrewDate": {
-          "type": "string",
-          "description": "Hebrew calendar date of the ceremony",
-          "maxLength": 80
-        },
-        "parasha": {
-          "type": "string",
-          "description": "Assigned weekly Torah portion (Parashat HaShavua)",
-          "maxLength": 120
-        },
-        "haftarah": {
-          "type": "string",
-          "description": "Assigned Haftarah citation",
-          "maxLength": 120
-        },
-        "serviceType": {
-          "type": "string",
-          "description": "Service slot type",
-          "enum": ["Shabbat Morning", "Shabbat Mincha", "Havdalah", "Monday/Thursday Morning", "Rosh Chodesh"]
-        },
-        "assignedRabbiName": {
-          "type": "string",
-          "description": "Primary mentoring Rabbi name",
-          "maxLength": 120
-        },
-        "assignedCantorName": {
-          "type": "string",
-          "description": "Primary mentoring Cantor or tutor name",
-          "maxLength": 120
-        },
-        "familyContactNames": {
-          "type": "string",
-          "description": "Parent/guardian display names",
-          "maxLength": 160
-        },
-        "createdByUid": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "createdAt": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "updatedAt": {
-          "type": "string",
-          "maxLength": 40
-        }
+        "studentFullName": { "type": "string", "maxLength": 120 },
+        "studentHebrewName": { "type": "string", "maxLength": 120 },
+        "studentPronouns": { "type": "string", "maxLength": 40 },
+        "studentDob": { "type": "string", "maxLength": 20 },
+        "studentEmail": { "type": "string", "maxLength": 200 },
+        "schoolGrade": { "type": "string", "maxLength": 60 },
+        "ceremonyDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "hebrewDate": { "type": "string", "maxLength": 80 },
+        "serviceType": { "type": "string", "enum": ["Shabbat Morning", "Shabbat Mincha", "Havdalah", "Monday/Thursday Morning", "Rosh Chodesh"] },
+        "parasha": { "type": "string", "maxLength": 120 },
+        "haftarah": { "type": "string", "maxLength": 120 },
+        "preferredRabbi": { "type": "string", "maxLength": 120 },
+        "preferredCantor": { "type": "string", "maxLength": 120 },
+        "parent1Name": { "type": "string", "maxLength": 120 },
+        "parent1Email": { "type": "string", "maxLength": 200 },
+        "parent2Name": { "type": "string", "maxLength": 120 },
+        "parent2Email": { "type": "string", "maxLength": 200 },
+        "primaryPhone": { "type": "string", "maxLength": 40 },
+        "hebrewReadingLevel": { "type": "string", "enum": ["beginner", "developing", "proficient", "fluent"] },
+        "learningNotes": { "type": "string", "maxLength": 1500 },
+        "mitzvahIdeas": { "type": "string", "maxLength": 1500 },
+        "familyLogistics": { "type": "string", "maxLength": 1500 },
+        "shulcloudAccountId": { "type": "string", "maxLength": 64 },
+        "shulcloudPersonId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["submitted", "in_review", "converted", "archived"] },
+        "convertedStudentId": { "type": "string", "maxLength": 128 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedByEmail": { "type": "string", "maxLength": 200 },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["studentFullName", "ceremonyDate", "serviceType", "parasha", "parent1Name", "parent1Email", "hebrewReadingLevel", "status", "submittedByUid", "submittedByEmail", "submittedByName", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "B'nai Mitzvah Student",
+      "description": "Core student profile for a B'nai Mitzvah candidate.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "maxLength": 120 },
+        "hebrewName": { "type": "string", "maxLength": 120 },
+        "ceremonyDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "hebrewDate": { "type": "string", "maxLength": 80 },
+        "parasha": { "type": "string", "maxLength": 120 },
+        "haftarah": { "type": "string", "maxLength": 120 },
+        "serviceType": { "type": "string", "enum": ["Shabbat Morning", "Shabbat Mincha", "Havdalah", "Monday/Thursday Morning", "Rosh Chodesh"] },
+        "assignedRabbiName": { "type": "string", "maxLength": 120 },
+        "assignedCantorName": { "type": "string", "maxLength": 120 },
+        "familyContactNames": { "type": "string", "maxLength": 160 },
+        "studentEmail": { "type": "string", "maxLength": 200 },
+        "parentEmails": { "type": "string", "maxLength": 320 },
+        "hebrewReadingLevel": { "type": "string", "enum": ["beginner", "developing", "proficient", "fluent"] },
+        "learningNotes": { "type": "string", "maxLength": 1500 },
+        "shulcloudAccountId": { "type": "string", "maxLength": 64 },
+        "shulcloudPersonId": { "type": "string", "maxLength": 64 },
+        "intakeSource": { "type": "string", "enum": ["manual", "intake_form", "shulcloud_csv", "shulcloud_api"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["fullName", "ceremonyDate", "parasha", "serviceType", "createdByUid", "createdAt", "updatedAt"]
     },
     "PrayerItem": {
       "title": "Prayer Mastery Item",
-      "description": "Individual prayer or blessing tracked toward B'nai Mitzvah readiness.",
       "type": "object",
       "properties": {
-        "title": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "hebrewTitle": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "category": {
-          "type": "string",
-          "enum": ["Shacharit", "Torah Service", "Musaf", "Blessings", "Chanting"]
-        },
-        "status": {
-          "type": "string",
-          "enum": ["not_started", "learning", "practicing", "ready", "mastered"]
-        },
-        "clergyApproved": {
-          "type": "boolean"
-        },
-        "approvedByName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "studentConfidence": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 5
-        },
-        "practiceCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000
-        },
-        "studentNotes": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "createdByUid": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "createdByName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdByRole": {
-          "type": "string",
-          "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"]
-        },
-        "updatedAt": {
-          "type": "string",
-          "maxLength": 40
-        }
+        "title": { "type": "string", "maxLength": 120 },
+        "hebrewTitle": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Shacharit", "Torah Service", "Musaf", "Blessings", "Chanting"] },
+        "status": { "type": "string", "enum": ["not_started", "learning", "practicing", "ready", "mastered"] },
+        "clergyApproved": { "type": "boolean" },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "studentConfidence": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "practiceCount": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "studentNotes": { "type": "string", "maxLength": 1000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdByRole": { "type": "string", "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"] },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["title", "category", "status", "clergyApproved", "studentConfidence", "practiceCount", "createdByUid", "createdByName", "createdByRole", "updatedAt"]
     },
     "TorahMilestone": {
       "title": "Torah Portion Milestone",
-      "description": "Aliyah, Maftir, Haftarah, trope mastery, or D'var Torah milestone for a student's portion.",
       "type": "object",
       "properties": {
-        "sectionType": {
-          "type": "string",
-          "enum": ["aliyah", "maftir", "haftarah", "trope", "dvar_torah"]
-        },
-        "title": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "verses": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "status": {
-          "type": "string",
-          "enum": ["not_started", "in_progress", "ready", "approved"]
-        },
-        "clergyApproved": {
-          "type": "boolean"
-        },
-        "leadRole": {
-          "type": "string",
-          "enum": ["rabbi", "cantor", "student"]
-        },
-        "draftText": {
-          "type": "string",
-          "maxLength": 4000
-        },
-        "clergyFeedback": {
-          "type": "string",
-          "maxLength": 2000
-        },
-        "dueDate": {
-          "type": "string",
-          "maxLength": 20
-        },
-        "createdByUid": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "createdByName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdByRole": {
-          "type": "string",
-          "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"]
-        },
-        "updatedAt": {
-          "type": "string",
-          "maxLength": 40
-        }
+        "sectionType": { "type": "string", "enum": ["aliyah", "maftir", "haftarah", "trope", "dvar_torah"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "verses": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["not_started", "in_progress", "ready", "approved"] },
+        "clergyApproved": { "type": "boolean" },
+        "leadRole": { "type": "string", "enum": ["rabbi", "cantor", "student"] },
+        "draftText": { "type": "string", "maxLength": 4000 },
+        "clergyFeedback": { "type": "string", "maxLength": 2000 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdByRole": { "type": "string", "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"] },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["sectionType", "title", "status", "clergyApproved", "leadRole", "createdByUid", "createdByName", "createdByRole", "updatedAt"]
     },
     "TutoringSession": {
       "title": "Tutoring Session",
-      "description": "Logged or scheduled tutoring session with role-scoped visibility.",
       "type": "object",
       "properties": {
-        "sessionDate": {
-          "type": "string",
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "startTime": {
-          "type": "string",
-          "maxLength": 20
-        },
-        "durationMinutes": {
-          "type": "integer",
-          "minimum": 10,
-          "maximum": 240
-        },
-        "instructorName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "instructorRole": {
-          "type": "string",
-          "enum": ["rabbi", "cantor", "temple_admin"]
-        },
-        "focusArea": {
-          "type": "string",
-          "enum": ["prayers", "torah_cantillation", "haftarah", "dvar_torah", "rehearsal", "mitzvah_project"]
-        },
-        "attendance": {
-          "type": "string",
-          "enum": ["scheduled", "completed", "cancelled", "rescheduled"]
-        },
-        "summary": {
-          "type": "string",
-          "maxLength": 2000
-        },
-        "homework": {
-          "type": "string",
-          "maxLength": 1500
-        },
-        "accessLevel": {
-          "type": "string",
-          "enum": ["student_visible", "family_team", "clergy_only", "admin_only"]
-        },
-        "createdByUid": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "createdByName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdByRole": {
-          "type": "string",
-          "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"]
-        },
-        "updatedAt": {
-          "type": "string",
-          "maxLength": 40
-        }
+        "sessionDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string", "maxLength": 20 },
+        "durationMinutes": { "type": "integer", "minimum": 10, "maximum": 240 },
+        "instructorName": { "type": "string", "maxLength": 120 },
+        "instructorRole": { "type": "string", "enum": ["rabbi", "cantor", "temple_admin"] },
+        "focusArea": { "type": "string", "enum": ["prayers", "torah_cantillation", "haftarah", "dvar_torah", "rehearsal", "mitzvah_project"] },
+        "attendance": { "type": "string", "enum": ["scheduled", "completed", "cancelled", "rescheduled"] },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "homework": { "type": "string", "maxLength": 1500 },
+        "accessLevel": { "type": "string", "enum": ["student_visible", "family_team", "clergy_only", "admin_only"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdByRole": { "type": "string", "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"] },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["sessionDate", "durationMinutes", "instructorName", "instructorRole", "focusArea", "attendance", "accessLevel", "createdByUid", "createdByName", "createdByRole", "updatedAt"]
     },
     "MitzvahEntry": {
       "title": "Mitzvah Project Entry",
-      "description": "Mitzvah project proposal, logged volunteer hours, milestone, or reflection.",
       "type": "object",
       "properties": {
-        "entryType": {
-          "type": "string",
-          "enum": ["proposal", "hours_log", "milestone", "reflection"]
-        },
-        "title": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "organization": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 2500
-        },
-        "hoursLogged": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 500
-        },
-        "targetHours": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 500
-        },
-        "entryDate": {
-          "type": "string",
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["planned", "in_progress", "submitted", "approved"]
-        },
-        "clergyApproved": {
-          "type": "boolean"
-        },
-        "createdByUid": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "createdByName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdByRole": {
-          "type": "string",
-          "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"]
-        },
-        "updatedAt": {
-          "type": "string",
-          "maxLength": 40
-        }
+        "entryType": { "type": "string", "enum": ["proposal", "hours_log", "milestone", "reflection"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "organization": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 2500 },
+        "hoursLogged": { "type": "number", "minimum": 0, "maximum": 500 },
+        "targetHours": { "type": "number", "minimum": 0, "maximum": 500 },
+        "entryDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["planned", "in_progress", "submitted", "approved"] },
+        "clergyApproved": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdByRole": { "type": "string", "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"] },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["entryType", "title", "hoursLogged", "entryDate", "status", "clergyApproved", "createdByUid", "createdByName", "createdByRole", "updatedAt"]
     },
     "CalendarEvent": {
       "title": "Calendar Event",
-      "description": "Scheduled preparation milestone, tutoring session, rehearsal, ceremony, or temple event with access level.",
       "type": "object",
       "properties": {
-        "title": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "eventType": {
-          "type": "string",
-          "enum": ["tutoring", "rehearsal", "ceremony", "deadline", "mitzvah_day", "family_meeting", "temple_event"]
-        },
-        "eventDate": {
-          "type": "string",
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "startTime": {
-          "type": "string",
-          "maxLength": 20
-        },
-        "endTime": {
-          "type": "string",
-          "maxLength": 20
-        },
-        "location": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 1500
-        },
-        "accessLevel": {
-          "type": "string",
-          "enum": ["student_visible", "family_team", "clergy_only", "admin_only"]
-        },
-        "studentName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdByUid": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "createdByName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdByRole": {
-          "type": "string",
-          "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"]
-        },
-        "updatedAt": {
-          "type": "string",
-          "maxLength": 40
-        }
+        "title": { "type": "string", "maxLength": 140 },
+        "eventType": { "type": "string", "enum": ["tutoring", "rehearsal", "ceremony", "deadline", "mitzvah_day", "family_meeting", "temple_event"] },
+        "eventDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string", "maxLength": 20 },
+        "endTime": { "type": "string", "maxLength": 20 },
+        "location": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "accessLevel": { "type": "string", "enum": ["student_visible", "family_team", "clergy_only", "admin_only"] },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdByRole": { "type": "string", "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"] },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["title", "eventType", "eventDate", "accessLevel", "createdByUid", "createdByName", "createdByRole", "updatedAt"]
     },
     "SharedNote": {
       "title": "Role-Scoped Note",
-      "description": "Collaborative note scoped to one of four access tiers (student_visible, family_team, clergy_only, admin_only).",
       "type": "object",
       "properties": {
-        "title": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "body": {
-          "type": "string",
-          "maxLength": 3000
-        },
-        "category": {
-          "type": "string",
-          "enum": ["general", "prayer", "torah", "tutoring", "mitzvah", "logistics"]
-        },
-        "accessLevel": {
-          "type": "string",
-          "enum": ["student_visible", "family_team", "clergy_only", "admin_only"]
-        },
-        "createdByUid": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "createdByName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdByRole": {
-          "type": "string",
-          "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"]
-        },
-        "createdAt": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "updatedAt": {
-          "type": "string",
-          "maxLength": 40
-        }
+        "title": { "type": "string", "maxLength": 140 },
+        "body": { "type": "string", "maxLength": 3000 },
+        "category": { "type": "string", "enum": ["general", "prayer", "torah", "tutoring", "mitzvah", "logistics"] },
+        "accessLevel": { "type": "string", "enum": ["student_visible", "family_team", "clergy_only", "admin_only"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdByRole": { "type": "string", "enum": ["temple_admin", "rabbi", "cantor", "parent", "student"] },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["title", "body", "category", "accessLevel", "createdByUid", "createdByName", "createdByRole", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
-    "/config/temple": {
-      "schema": "TempleConfig",
-      "description": "Single congregation configuration document establishing the founding temple administrator."
-    },
-    "/users/{userId}": {
-      "schema": "UserProfile",
-      "description": "User profiles storing verified role and assigned student IDs."
-    },
-    "/invites/{emailLower}": {
-      "schema": "RoleInvite",
-      "description": "Pre-authorized invitations keyed by lowercased Google email address."
-    },
-    "/students/{studentId}": {
-      "schema": "Student",
-      "description": "B'nai Mitzvah student profiles."
-    },
-    "/students/{studentId}/prayers/{prayerId}": {
-      "schema": "PrayerItem",
-      "description": "Prayer and blessing preparation records for a student."
-    },
-    "/students/{studentId}/torahMilestones/{milestoneId}": {
-      "schema": "TorahMilestone",
-      "description": "Torah portion, Haftarah, trope, and D'var Torah milestones for a student."
-    },
-    "/students/{studentId}/tutoringSessions/{sessionId}": {
-      "schema": "TutoringSession",
-      "description": "Tutoring session logs and upcoming sessions with role-scoped visibility."
-    },
-    "/students/{studentId}/mitzvahProjects/{entryId}": {
-      "schema": "MitzvahEntry",
-      "description": "Mitzvah project proposals, hours logs, milestones, and reflections."
-    },
-    "/students/{studentId}/calendarEvents/{eventId}": {
-      "schema": "CalendarEvent",
-      "description": "Student-specific calendar events with role-scoped visibility."
-    },
-    "/students/{studentId}/notes/{noteId}": {
-      "schema": "SharedNote",
-      "description": "Multi-tier notes (student_visible, family_team, clergy_only, admin_only) for a student."
-    },
-    "/congregationEvents/{eventId}": {
-      "schema": "CalendarEvent",
-      "description": "Congregation-wide B'nai Mitzvah calendar events (Shabbat services, orientations, deadlines)."
-    }
+    "/config/temple": { "schema": "TempleConfig", "description": "Congregation configuration document." },
+    "/config/shulcloud": { "schema": "ShulCloudConfig", "description": "Admin-only ShulCloud integration settings." },
+    "/users/{userId}": { "schema": "UserProfile", "description": "User profiles storing verified role and assigned student IDs." },
+    "/invites/{emailLower}": { "schema": "RoleInvite", "description": "Pre-authorized email invitations." },
+    "/intakeSubmissions/{intakeId}": { "schema": "IntakeSubmission", "description": "B'nai Mitzvah starting intake submissions." },
+    "/students/{studentId}": { "schema": "Student", "description": "B'nai Mitzvah student profiles." },
+    "/students/{studentId}/prayers/{prayerId}": { "schema": "PrayerItem", "description": "Prayer records for a student." },
+    "/students/{studentId}/torahMilestones/{milestoneId}": { "schema": "TorahMilestone", "description": "Torah portion milestones." },
+    "/students/{studentId}/tutoringSessions/{sessionId}": { "schema": "TutoringSession", "description": "Tutoring sessions with role-scoped visibility." },
+    "/students/{studentId}/mitzvahProjects/{entryId}": { "schema": "MitzvahEntry", "description": "Mitzvah project logs and reflections." },
+    "/students/{studentId}/calendarEvents/{eventId}": { "schema": "CalendarEvent", "description": "Student-specific calendar events." },
+    "/students/{studentId}/notes/{noteId}": { "schema": "SharedNote", "description": "Multi-tier notes for a student." },
+    "/congregationEvents/{eventId}": { "schema": "CalendarEvent", "description": "Congregation-wide B'nai Mitzvah calendar events." }
   }
 }

@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  ArrowLeft,
   BookOpen,
   Calendar as CalendarIcon,
+  ClipboardList,
   Clock,
+  CloudDownload,
   Eye,
   HeartHandshake,
+  Home,
   LayoutDashboard,
   Lock,
   LogIn,
@@ -29,9 +33,11 @@ import {
   ACCESS_LEVEL_META,
   canSeeAccessLevel,
   getVisibleLevels,
+  isStaffRole,
   ROLE_META,
 } from './lib/permissions';
-import { SAMPLE_CONGREGATION } from './lib/sampleData';
+import { SAMPLE_CONGREGATION, SAMPLE_INTAKES } from './lib/sampleData';
+import type { ShulCloudCandidateRow } from './lib/shulcloud';
 import {
   addCalendarEvent,
   addMitzvahEntry,
@@ -43,6 +49,7 @@ import {
   createOrUpdateInvite,
   createStudent,
   deleteCalendarEvent,
+  deleteIntakeRecord,
   deleteInvite,
   deleteMitzvahEntry,
   deletePrayerItem,
@@ -50,13 +57,20 @@ import {
   deleteTorahMilestone,
   deleteTutoringSession,
   fetchTempleConfig,
+  importShulCloudCandidates,
+  onboardStudentWithStarterKit,
   resolveOrCreateUserProfile,
+  saveShulCloudConfig,
   seedSampleCongregation,
+  submitIntakeRecord,
   subscribeAdminPeople,
   subscribeCongregationEvents,
+  subscribeIntakes,
+  subscribeShulCloudConfig,
   subscribeStudents,
   subscribeStudentWorkspace,
   subscribeUserProfile,
+  updateIntakeRecord,
   updateMitzvahEntry,
   updatePrayerItem,
   updateTorahMilestone,
@@ -67,24 +81,30 @@ import type {
   ActiveRole,
   AppSection,
   CalendarEvent,
+  IntakeSubmission,
   MitzvahEntry,
+  PortalMode,
   PrayerItem,
   RoleInvite,
   SharedNote,
+  ShulCloudConfig,
   Student,
   TempleConfig,
   TorahMilestone,
   TutoringSession,
   UserProfile,
 } from './types/models';
+import { AdminCohortSection } from './components/AdminCohortSection';
+import { CalendarSection } from './components/CalendarSection';
+import { IntakeSection, type IntakeFormPayload } from './components/IntakeSection';
+import { MitzvahSection } from './components/MitzvahSection';
+import { NotesSection } from './components/NotesSection';
 import { OverviewSection } from './components/OverviewSection';
+import { PeopleSection } from './components/PeopleSection';
 import { PrayersSection } from './components/PrayersSection';
+import { ShulCloudSection } from './components/ShulCloudSection';
 import { TorahSection } from './components/TorahSection';
 import { TutoringSection } from './components/TutoringSection';
-import { MitzvahSection } from './components/MitzvahSection';
-import { CalendarSection } from './components/CalendarSection';
-import { NotesSection } from './components/NotesSection';
-import { PeopleSection } from './components/PeopleSection';
 
 const PREVIEW_ROLES: ActiveRole[] = [
   'temple_admin',
@@ -94,6 +114,14 @@ const PREVIEW_ROLES: ActiveRole[] = [
   'student',
 ];
 
+function getInitialPortalMode(): PortalMode {
+  const params = new URLSearchParams(window.location.search);
+  const view = params.get('view');
+  if (view === 'intake') return 'intake';
+  if (view === 'family' || view === 'student' || view === 'parent') return 'family';
+  return 'admin';
+}
+
 export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -101,9 +129,11 @@ export default function App() {
   const [templeChecked, setTempleChecked] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 
-  // Guest preview role switcher
+  // Portal mode & role preview
+  const [portalMode, setPortalMode] = useState<PortalMode>(getInitialPortalMode);
   const [previewRole, setPreviewRole] = useState<ActiveRole>('temple_admin');
-  const [activeSection, setActiveSection] = useState<AppSection>('overview');
+  const [familyPreviewRole, setFamilyPreviewRole] = useState<'parent' | 'student'>('parent');
+  const [activeSection, setActiveSection] = useState<AppSection>('cohort');
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     SAMPLE_CONGREGATION.students[0].id
   );
@@ -116,30 +146,64 @@ export default function App() {
   const [liveTutoring, setLiveTutoring] = useState<TutoringSession[]>([]);
   const [liveMitzvah, setLiveMitzvah] = useState<MitzvahEntry[]>([]);
   const [liveStudentEvents, setLiveStudentEvents] = useState<CalendarEvent[]>([]);
-  const [liveCongregationEvents, setLiveCongregationEvents] = useState<
-    CalendarEvent[]
-  >([]);
+  const [liveCongregationEvents, setLiveCongregationEvents] = useState<CalendarEvent[]>([]);
   const [liveNotes, setLiveNotes] = useState<SharedNote[]>([]);
+  const [liveIntakes, setLiveIntakes] = useState<IntakeSubmission[]>([]);
+  const [shulCloudConfig, setShulCloudConfig] = useState<ShulCloudConfig | null>(null);
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
   const [adminInvites, setAdminInvites] = useState<RoleInvite[]>([]);
 
-  // Temple initialization state (when first user signs in)
+  // Temple initialization state
   const [newCongregationName, setNewCongregationName] = useState(
     'Congregation Beit Shalom'
   );
   const [seedSampleOnSetup, setSeedSampleOnSetup] = useState(true);
   const [setupBusy, setSetupBusy] = useState(false);
 
-  // UI feedback / errors
+  // UI notices
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [standaloneAuthUrl, setStandaloneAuthUrl] = useState<string | null>(null);
 
-  const isLive = Boolean(authUser && templeConfig && userProfile && userProfile.role !== 'pending');
-  const activeRole: ActiveRole =
+  const isLive = Boolean(
+    authUser && templeConfig && userProfile && userProfile.role !== 'pending'
+  );
+  const actualRole: ActiveRole =
     isLive && userProfile && userProfile.role !== 'pending'
       ? userProfile.role
       : previewRole;
+
+  const canUseAdminPortal = isStaffRole(actualRole);
+
+  // Determine effective portal view and effective display role
+  const effectivePortal: PortalMode =
+    portalMode === 'intake'
+      ? 'intake'
+      : !canUseAdminPortal
+      ? 'family'
+      : portalMode;
+
+  const effectiveDisplayRole: ActiveRole =
+    effectivePortal === 'family' && canUseAdminPortal
+      ? familyPreviewRole
+      : actualRole;
+
+  function switchPortalMode(next: PortalMode) {
+    setPortalMode(next);
+    const url = new URL(window.location.href);
+    if (next === 'intake') {
+      url.searchParams.set('view', 'intake');
+    } else if (next === 'family') {
+      url.searchParams.set('view', 'family');
+      if (activeSection === 'cohort' || activeSection === 'shulcloud' || activeSection === 'people') {
+        setActiveSection('overview');
+      }
+    } else {
+      url.searchParams.delete('view');
+      setActiveSection('cohort');
+    }
+    window.history.replaceState({}, '', url.toString());
+  }
 
   // Auth listener
   useEffect(() => {
@@ -152,6 +216,8 @@ export default function App() {
         setTempleChecked(false);
         setUserProfile(null);
         setLiveStudents([]);
+        setLiveIntakes([]);
+        setShulCloudConfig(null);
         return;
       }
 
@@ -162,29 +228,33 @@ export default function App() {
         if (cfg) {
           const prof = await resolveOrCreateUserProfile(user);
           setUserProfile(prof);
+          if (prof.role === 'parent' || prof.role === 'student') {
+            setActiveSection('overview');
+          }
         }
       } catch (err) {
         setErrorMessage(
-          err instanceof Error ? err.message : 'Unable to load congregation settings.'
+          err instanceof Error
+            ? err.message
+            : 'Unable to load congregation settings.'
         );
       }
     });
     return () => unsub();
   }, []);
 
-  // Live user profile listener (picks up admin role approvals immediately!)
+  // Live user profile listener
   useEffect(() => {
     if (!authUser || !templeConfig) return;
-    const unsub = subscribeUserProfile(authUser.uid, (prof) => {
+    return subscribeUserProfile(authUser.uid, (prof) => {
       if (prof) setUserProfile(prof);
     });
-    return () => unsub();
   }, [authUser, templeConfig]);
 
   // Live students listener
   useEffect(() => {
     if (!isLive || !userProfile) return;
-    const unsub = subscribeStudents(
+    return subscribeStudents(
       userProfile.role,
       userProfile.assignedStudentIds || [],
       (list) => {
@@ -196,15 +266,20 @@ export default function App() {
         }
       }
     );
-    return () => unsub();
   }, [isLive, userProfile]);
+
+  // Live intake submissions listener (all signed-in users can see their own; staff see all)
+  useEffect(() => {
+    if (!authUser || !templeConfig || !userProfile) return;
+    return subscribeIntakes(userProfile.role, authUser.uid, setLiveIntakes);
+  }, [authUser, templeConfig, userProfile]);
 
   // Live student workspace listeners
   useEffect(() => {
     if (!isLive || !userProfile || !selectedStudentId) return;
     if (!liveStudents.some((s) => s.id === selectedStudentId)) return;
 
-    const unsub = subscribeStudentWorkspace(selectedStudentId, userProfile.role, {
+    return subscribeStudentWorkspace(selectedStudentId, userProfile.role, {
       onPrayers: setLivePrayers,
       onTorah: setLiveTorah,
       onTutoring: setLiveTutoring,
@@ -212,7 +287,6 @@ export default function App() {
       onStudentEvents: setLiveStudentEvents,
       onNotes: setLiveNotes,
     });
-    return () => unsub();
   }, [isLive, userProfile, selectedStudentId, liveStudents]);
 
   // Live congregation events listener
@@ -221,70 +295,83 @@ export default function App() {
     return subscribeCongregationEvents(userProfile.role, setLiveCongregationEvents);
   }, [isLive, userProfile]);
 
-  // Live admin people & invites listener
+  // Live admin people, invites & ShulCloud config listeners
   useEffect(() => {
     if (!isLive || !userProfile || userProfile.role !== 'temple_admin') return;
-    return subscribeAdminPeople(setAdminUsers, setAdminInvites);
+    const u1 = subscribeAdminPeople(setAdminUsers, setAdminInvites);
+    const u2 = subscribeShulCloudConfig(setShulCloudConfig);
+    return () => {
+      u1();
+      u2();
+    };
   }, [isLive, userProfile]);
 
-  // Visible students (preview vs live)
+  // Visible students
   const visibleStudents = useMemo(() => {
     if (isLive) return liveStudents;
-    if (previewRole === 'parent' || previewRole === 'student') {
+    if (effectiveDisplayRole === 'parent' || effectiveDisplayRole === 'student') {
       return [SAMPLE_CONGREGATION.students[0]];
     }
     return SAMPLE_CONGREGATION.students;
-  }, [isLive, liveStudents, previewRole]);
+  }, [isLive, liveStudents, effectiveDisplayRole]);
 
   const currentStudent: Student | null = useMemo(() => {
     if (visibleStudents.length === 0) return null;
     return (
-      visibleStudents.find((s) => s.id === selectedStudentId) || visibleStudents[0]
+      visibleStudents.find((s) => s.id === selectedStudentId) ||
+      visibleStudents[0]
     );
   }, [visibleStudents, selectedStudentId]);
 
-  // Workspace data (either live Firestore or role-filtered sample preview)
   const sampleData = currentStudent
     ? SAMPLE_CONGREGATION.byStudent[currentStudent.id]
     : undefined;
 
   const prayers = isLive ? livePrayers : sampleData?.prayers || [];
-  const torahMilestones = isLive ? liveTorah : sampleData?.torahMilestones || [];
-  const mitzvahProjects = isLive ? liveMitzvah : sampleData?.mitzvahProjects || [];
+  const torahMilestones = isLive
+    ? liveTorah
+    : sampleData?.torahMilestones || [];
+  const mitzvahProjects = isLive
+    ? liveMitzvah
+    : sampleData?.mitzvahProjects || [];
+  const intakes = authUser && templeConfig ? liveIntakes : SAMPLE_INTAKES;
 
   const tutoringSessions = useMemo(() => {
-    if (isLive) return liveTutoring;
-    return (sampleData?.tutoringSessions || []).filter((s) =>
-      canSeeAccessLevel(previewRole, s.accessLevel)
+    const raw = isLive ? liveTutoring : sampleData?.tutoringSessions || [];
+    return raw.filter((s) =>
+      canSeeAccessLevel(effectiveDisplayRole, s.accessLevel)
     );
-  }, [isLive, liveTutoring, sampleData, previewRole]);
+  }, [isLive, liveTutoring, sampleData, effectiveDisplayRole]);
 
   const notes = useMemo(() => {
-    if (isLive) return liveNotes;
-    return (sampleData?.notes || []).filter((n) =>
-      canSeeAccessLevel(previewRole, n.accessLevel)
+    const raw = isLive ? liveNotes : sampleData?.notes || [];
+    return raw.filter((n) =>
+      canSeeAccessLevel(effectiveDisplayRole, n.accessLevel)
     );
-  }, [isLive, liveNotes, sampleData, previewRole]);
+  }, [isLive, liveNotes, sampleData, effectiveDisplayRole]);
 
   const allCalendarEvents = useMemo(() => {
-    if (isLive) {
-      return [...liveStudentEvents, ...liveCongregationEvents].sort((a, b) =>
-        a.eventDate.localeCompare(b.eventDate)
-      );
-    }
-    const stuEvs = (sampleData?.calendarEvents || []).filter((e) =>
-      canSeeAccessLevel(previewRole, e.accessLevel)
-    );
-    const congEvs = SAMPLE_CONGREGATION.congregationEvents.filter((e) =>
-      canSeeAccessLevel(previewRole, e.accessLevel)
-    );
-    return [...stuEvs, ...congEvs].sort((a, b) =>
-      a.eventDate.localeCompare(b.eventDate)
-    );
-  }, [isLive, liveStudentEvents, liveCongregationEvents, sampleData, previewRole]);
+    const raw = isLive
+      ? [...liveStudentEvents, ...liveCongregationEvents]
+      : [
+          ...(sampleData?.calendarEvents || []),
+          ...SAMPLE_CONGREGATION.congregationEvents,
+        ];
+    return raw
+      .filter((e) => canSeeAccessLevel(effectiveDisplayRole, e.accessLevel))
+      .sort((a, b) => a.eventDate.localeCompare(b.eventDate));
+  }, [
+    isLive,
+    liveStudentEvents,
+    liveCongregationEvents,
+    sampleData,
+    effectiveDisplayRole,
+  ]);
 
-  async function ensureSignedInForWrite(): Promise<boolean> {
-    if (isLive && authUser && userProfile) return true;
+  async function ensureSignedInForWrite(allowPending = false): Promise<boolean> {
+    if (authUser && templeConfig && userProfile) {
+      if (allowPending || userProfile.role !== 'pending') return true;
+    }
     const res = await signInWithGoogle();
     if (res.needsStandaloneBrowser && res.standaloneUrl) {
       setStandaloneAuthUrl(res.standaloneUrl);
@@ -297,7 +384,7 @@ export default function App() {
     }
     if (res.user) {
       setBannerMessage(
-        'Signed in with Google! Complete setup below or retry your action to save to the congregation workspace.'
+        'Signed in with Google! Complete setup below or retry your action to save.'
       );
     }
     return false;
@@ -341,9 +428,12 @@ export default function App() {
     }
   }
 
-  async function runGuardedWrite(fn: () => Promise<void>) {
+  async function runGuardedWrite(
+    fn: () => Promise<void>,
+    allowPending = false
+  ) {
     setErrorMessage(null);
-    if (!(await ensureSignedInForWrite())) return;
+    if (!(await ensureSignedInForWrite(allowPending))) return;
     try {
       await fn();
     } catch (err) {
@@ -353,54 +443,159 @@ export default function App() {
     }
   }
 
+  async function handleSubmitIntake(
+    payload: IntakeFormPayload,
+    onboardImmediately: boolean
+  ) {
+    await runGuardedWrite(async () => {
+      if (!authUser || !userProfile) return;
+      const emailLower = (authUser.email || '').trim().toLowerCase();
+
+      if (onboardImmediately && userProfile.role === 'temple_admin') {
+        const parentNames = [payload.parent1Name, payload.parent2Name]
+          .filter(Boolean)
+          .join(' & ');
+        const parentEmails = [payload.parent1Email, payload.parent2Email]
+          .filter(Boolean)
+          .join(', ');
+
+        const newStuId = await onboardStudentWithStarterKit(
+          userProfile,
+          {
+            fullName: payload.studentFullName,
+            hebrewName: payload.studentHebrewName,
+            ceremonyDate: payload.ceremonyDate,
+            hebrewDate: payload.hebrewDate,
+            parasha: payload.parasha,
+            haftarah: payload.haftarah,
+            serviceType: payload.serviceType,
+            assignedRabbiName: payload.preferredRabbi,
+            assignedCantorName: payload.preferredCantor,
+            familyContactNames: parentNames,
+            parentEmails,
+            studentEmail: payload.studentEmail,
+            hebrewReadingLevel: payload.hebrewReadingLevel,
+            learningNotes: payload.learningNotes,
+            shulcloudAccountId: payload.shulcloudAccountId,
+            shulcloudPersonId: payload.shulcloudPersonId,
+            intakeSource: 'intake_form',
+          },
+          {
+            autoSeedChecklist: true,
+            autoCreateInvites: true,
+            mitzvahIdeas: payload.mitzvahIdeas,
+            familyLogistics: payload.familyLogistics,
+          }
+        );
+
+        await submitIntakeRecord({
+          ...payload,
+          status: 'converted',
+          convertedStudentId: newStuId,
+          submittedByUid: authUser.uid,
+          submittedByEmail: emailLower,
+          submittedByName: userProfile.displayName,
+        });
+
+        setSelectedStudentId(newStuId);
+        setBannerMessage(
+          `Onboarded ${payload.studentFullName} with starter prayers, Torah milestones, ceremony calendar event, and family invitations.`
+        );
+      } else {
+        await submitIntakeRecord({
+          ...payload,
+          status: 'submitted',
+          convertedStudentId: '',
+          submittedByUid: authUser.uid,
+          submittedByEmail: emailLower,
+          submittedByName: userProfile.displayName,
+        });
+        setBannerMessage(`Intake submitted for ${payload.studentFullName}.`);
+      }
+    }, true);
+  }
+
+  async function handleApproveAndOnboardIntake(item: IntakeSubmission) {
+    await runGuardedWrite(async () => {
+      if (!userProfile || userProfile.role !== 'temple_admin') return;
+      const parentNames = [item.parent1Name, item.parent2Name]
+        .filter(Boolean)
+        .join(' & ');
+      const parentEmails = [item.parent1Email, item.parent2Email]
+        .filter(Boolean)
+        .join(', ');
+
+      const newStuId = await onboardStudentWithStarterKit(
+        userProfile,
+        {
+          fullName: item.studentFullName,
+          hebrewName: item.studentHebrewName,
+          ceremonyDate: item.ceremonyDate,
+          hebrewDate: item.hebrewDate,
+          parasha: item.parasha,
+          haftarah: item.haftarah,
+          serviceType: item.serviceType,
+          assignedRabbiName: item.preferredRabbi,
+          assignedCantorName: item.preferredCantor,
+          familyContactNames: parentNames,
+          parentEmails,
+          studentEmail: item.studentEmail,
+          hebrewReadingLevel: item.hebrewReadingLevel,
+          learningNotes: item.learningNotes,
+          shulcloudAccountId: item.shulcloudAccountId,
+          shulcloudPersonId: item.shulcloudPersonId,
+          intakeSource: 'intake_form',
+        },
+        {
+          autoSeedChecklist: true,
+          autoCreateInvites: true,
+          intakeIdToMarkConverted: item.id,
+          mitzvahIdeas: item.mitzvahIdeas,
+          familyLogistics: item.familyLogistics,
+        }
+      );
+
+      setSelectedStudentId(newStuId);
+      setBannerMessage(
+        `Approved & onboarded ${item.studentFullName}! Their preparation workspace and family invites are now active.`
+      );
+    });
+  }
+
+  async function handleImportShulCloud(
+    candidates: ShulCloudCandidateRow[],
+    options: {
+      source: 'shulcloud_csv' | 'shulcloud_api';
+      autoSeedChecklist: boolean;
+      autoCreateInvites: boolean;
+    }
+  ): Promise<number> {
+    if (!(await ensureSignedInForWrite())) return 0;
+    if (!userProfile || userProfile.role !== 'temple_admin') return 0;
+    const count = await importShulCloudCandidates(userProfile, candidates, options);
+    await saveShulCloudConfig(userProfile.uid, {
+      shulcloudDomain: shulCloudConfig?.shulcloudDomain || 'yourshul.shulcloud.com',
+      syncProxyUrl: shulCloudConfig?.syncProxyUrl || '',
+      autoCreateInvites: options.autoCreateInvites,
+      autoSeedChecklist: options.autoSeedChecklist,
+      lastSyncedAt: new Date().toISOString(),
+      lastSyncSummary: `Imported ${count} student(s) via ${options.source}`,
+    });
+    setBannerMessage(`Imported ${count} student(s) from ShulCloud.`);
+    return count;
+  }
+
   const actorUid = userProfile?.uid || 'preview-user';
   const actorName =
-    userProfile?.displayName || `${ROLE_META[activeRole].label} (Preview)`;
+    userProfile?.displayName ||
+    `${ROLE_META[effectiveDisplayRole].label} (Preview)`;
   const congregationTitle =
     templeConfig?.congregationName || SAMPLE_CONGREGATION.congregationName;
+  const pendingIntakeCount = intakes.filter(
+    (i) => i.status === 'submitted' || i.status === 'in_review'
+  ).length;
 
-  const navItems: {
-    id: AppSection;
-    label: string;
-    icon: typeof LayoutDashboard;
-    count?: number;
-  }[] = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'prayers', label: 'Prayers', icon: BookOpen, count: prayers.length },
-    {
-      id: 'torah',
-      label: 'Torah Portion',
-      icon: ScrollText,
-      count: torahMilestones.length,
-    },
-    {
-      id: 'tutoring',
-      label: 'Tutoring',
-      icon: Clock,
-      count: tutoringSessions.length,
-    },
-    {
-      id: 'mitzvah',
-      label: 'Mitzvah Project',
-      icon: HeartHandshake,
-      count: mitzvahProjects.length,
-    },
-    {
-      id: 'calendar',
-      label: 'Calendar',
-      icon: CalendarIcon,
-      count: allCalendarEvents.length,
-    },
-    {
-      id: 'notes',
-      label: 'Notes & Access',
-      icon: MessageSquareLock,
-      count: notes.length,
-    },
-    { id: 'people', label: 'People & Roles', icon: Users },
-  ];
-
-  // Special State 1: Signed in, congregation not yet initialized (First-time Founding Admin setup)
+  // Special State 1: First-time Founding Admin Setup
   if (authReady && authUser && templeChecked && !templeConfig) {
     return (
       <div className="app-shell">
@@ -436,7 +631,7 @@ export default function App() {
               Initialize Your Congregation Workspace
             </h1>
             <p style={{ color: 'var(--ink-secondary)', marginTop: 0 }}>
-              Welcome, <strong>{authUser.displayName || authUser.email}</strong>. You are the first administrator to sign in, which grants you founding <strong>Temple Admin</strong> access so you can add students and invite rabbis, cantors, parents, and students.
+              Welcome, <strong>{authUser.displayName || authUser.email}</strong>. Initialize your congregation as founding <strong>Temple Admin</strong> so you can add students, run the intake portal, sync with ShulCloud, and invite rabbis, cantors, parents, and students.
             </p>
             {errorMessage && (
               <div className="alert-banner alert-error" role="alert">
@@ -481,7 +676,87 @@ export default function App() {
     );
   }
 
-  // Special State 2: Signed in, waiting for Temple Admin approval
+  // Special State 2: Standalone Shareable Intake Site (?view=intake)
+  if (effectivePortal === 'intake') {
+    return (
+      <div className="app-shell">
+        <header className="topbar">
+          <div className="topbar-left">
+            <div className="brand-mark">
+              <div className="brand-emblem">ד</div>
+              <div className="brand-text">
+                <span className="brand-title">Dor L’Dor</span>
+                <span className="brand-subtitle">{congregationTitle} · Intake Site</span>
+              </div>
+            </div>
+          </div>
+          <div className="topbar-right">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => switchPortalMode(canUseAdminPortal ? 'admin' : 'family')}
+            >
+              <ArrowLeft size={14} /> Back to Portal
+            </button>
+            {authUser ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => signOutUser()}
+              >
+                <LogOut size={14} /> Sign Out
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleSignInClick}
+              >
+                <LogIn size={14} /> Sign in with Google
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="family-portal-shell" style={{ maxWidth: 920 }}>
+          {bannerMessage && (
+            <div className="alert-banner alert-info" role="status">
+              <span>{bannerMessage}</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setBannerMessage(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+          {errorMessage && (
+            <div className="alert-banner alert-error" role="alert">
+              <span>{errorMessage}</span>
+            </div>
+          )}
+          <IntakeSection
+            role={actualRole}
+            standaloneMode
+            congregationName={congregationTitle}
+            intakes={intakes}
+            onSubmitIntake={handleSubmitIntake}
+            onApproveAndOnboard={handleApproveAndOnboardIntake}
+            onArchiveIntake={(id) =>
+              runGuardedWrite(() => updateIntakeRecord(id, { status: 'archived' }))
+            }
+            onDeleteIntake={(id) => runGuardedWrite(() => deleteIntakeRecord(id))}
+            onExitStandalone={() =>
+              switchPortalMode(canUseAdminPortal ? 'admin' : 'family')
+            }
+          />
+        </main>
+      </div>
+    );
+  }
+
+  // Special State 3: Signed in, waiting for Temple Admin approval (still offers Intake Form!)
   if (authReady && authUser && templeConfig && userProfile?.role === 'pending') {
     return (
       <div className="app-shell">
@@ -495,17 +770,26 @@ export default function App() {
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => signOutUser()}
-          >
-            <LogOut size={15} /> Sign Out
-          </button>
+          <div className="topbar-right">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => switchPortalMode('intake')}
+            >
+              <ClipboardList size={14} /> Submit B’nai Mitzvah Intake
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => signOutUser()}
+            >
+              <LogOut size={15} /> Sign Out
+            </button>
+          </div>
         </header>
         <main
           style={{
-            maxWidth: 560,
+            maxWidth: 600,
             margin: '54px auto',
             padding: '0 20px',
             width: '100%',
@@ -520,16 +804,476 @@ export default function App() {
             </h1>
             <p style={{ color: 'var(--ink-secondary)' }}>
               Your account (<strong>{userProfile.email}</strong>) is registered for{' '}
-              <strong>{templeConfig.congregationName}</strong>. For family and student privacy, a Temple Administrator must assign your role (Rabbi, Cantor, Temple Admin, Parent, or Student) and link any assigned student records before data becomes visible.
+              <strong>{templeConfig.congregationName}</strong>. For family and student privacy, a Temple Administrator must assign your role and link your student record before portal data becomes visible.
             </p>
             <p style={{ color: 'var(--ink-muted)', fontSize: 13.5 }}>
-              This page will unlock automatically the moment a Temple Administrator approves your access in People & Roles.
+              Are you a parent or family submitting starting B’nai Mitzvah information? You can fill out the intake form right now while waiting for portal approval:
             </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ marginTop: 8 }}
+              onClick={() => switchPortalMode('intake')}
+            >
+              <ClipboardList size={15} /> Open B’nai Mitzvah Intake Form
+            </button>
           </section>
         </main>
       </div>
     );
   }
+
+  // Shared section renderer (used by both Admin View and Student/Parent View)
+  function renderActiveSection() {
+    if (activeSection === 'cohort' && effectivePortal === 'admin') {
+      return (
+        <AdminCohortSection
+          students={visibleStudents}
+          intakes={intakes}
+          role={actualRole}
+          onSelectStudent={(id, goTo = 'overview') => {
+            setSelectedStudentId(id);
+            setActiveSection(goTo);
+          }}
+          onPreviewFamilyView={(id) => {
+            setSelectedStudentId(id);
+            switchPortalMode('family');
+            setActiveSection('overview');
+          }}
+          onNavigate={setActiveSection}
+        />
+      );
+    }
+
+    if (activeSection === 'intake') {
+      return (
+        <IntakeSection
+          role={actualRole}
+          congregationName={congregationTitle}
+          intakes={intakes}
+          onSubmitIntake={handleSubmitIntake}
+          onApproveAndOnboard={handleApproveAndOnboardIntake}
+          onArchiveIntake={(id) =>
+            runGuardedWrite(() => updateIntakeRecord(id, { status: 'archived' }))
+          }
+          onDeleteIntake={(id) => runGuardedWrite(() => deleteIntakeRecord(id))}
+        />
+      );
+    }
+
+    if (activeSection === 'shulcloud' && effectivePortal === 'admin') {
+      return (
+        <ShulCloudSection
+          role={actualRole}
+          congregationName={congregationTitle}
+          students={visibleStudents}
+          allEvents={allCalendarEvents}
+          shulCloudConfig={shulCloudConfig}
+          onSaveConfig={(cfg) =>
+            runGuardedWrite(async () => {
+              if (!userProfile) return;
+              await saveShulCloudConfig(userProfile.uid, cfg);
+            })
+          }
+          onImportCandidates={handleImportShulCloud}
+        />
+      );
+    }
+
+    if (activeSection === 'people' && effectivePortal === 'admin') {
+      return (
+        <PeopleSection
+          role={actualRole}
+          isLive={isLive}
+          students={visibleStudents}
+          users={adminUsers}
+          invites={adminInvites}
+          onCreateStudent={(data) =>
+            runGuardedWrite(async () => {
+              const id = await createStudent({
+                ...data,
+                intakeSource: 'manual',
+                createdByUid: actorUid,
+              });
+              setSelectedStudentId(id);
+              setBannerMessage(`Added student ${data.fullName}.`);
+            })
+          }
+          onCreateInvite={(data) =>
+            runGuardedWrite(async () => {
+              await createOrUpdateInvite({
+                ...data,
+                invitedByUid: actorUid,
+                invitedByName: actorName,
+              });
+              setBannerMessage(
+                `Saved invitation for ${data.email} (${ROLE_META[data.role].label}).`
+              );
+            })
+          }
+          onDeleteInvite={(emailLower) =>
+            runGuardedWrite(() => deleteInvite(emailLower))
+          }
+          onUpdateUser={(uid, newRole, assignedIds, title) =>
+            runGuardedWrite(async () => {
+              await updateUserAccess(uid, newRole, assignedIds, title);
+              setBannerMessage('Updated user access and student assignments.');
+            })
+          }
+        />
+      );
+    }
+
+    if (activeSection === 'calendar') {
+      return (
+        <CalendarSection
+          student={currentStudent}
+          events={allCalendarEvents}
+          role={effectiveDisplayRole}
+          actorUid={actorUid}
+          onAddEvent={(scope, data) =>
+            runGuardedWrite(() =>
+              addCalendarEvent(
+                scope === 'student' && currentStudent ? currentStudent.id : null,
+                {
+                  ...data,
+                  createdByUid: actorUid,
+                  createdByName: actorName,
+                  createdByRole: actualRole,
+                }
+              )
+            )
+          }
+          onDeleteEvent={(isCong, id) =>
+            runGuardedWrite(() =>
+              deleteCalendarEvent(
+                isCong ? null : currentStudent?.id || null,
+                id
+              )
+            )
+          }
+        />
+      );
+    }
+
+    if (!currentStudent) {
+      return (
+        <div className="empty-state">
+          <h3>No student assigned yet</h3>
+          <p>
+            {actualRole === 'temple_admin'
+              ? 'Use the Intake Portal or ShulCloud Sync to onboard your first B’nai Mitzvah student.'
+              : 'Ask a Temple Administrator to link your account to a student profile.'}
+          </p>
+        </div>
+      );
+    }
+
+    if (activeSection === 'prayers') {
+      return (
+        <PrayersSection
+          prayers={prayers}
+          role={effectiveDisplayRole}
+          actorName={actorName}
+          onAdd={(data) =>
+            runGuardedWrite(() =>
+              addPrayerItem(currentStudent.id, {
+                ...data,
+                createdByUid: actorUid,
+                createdByName: actorName,
+                createdByRole: actualRole,
+              })
+            )
+          }
+          onUpdate={(id, patch) =>
+            runGuardedWrite(() =>
+              updatePrayerItem(currentStudent.id, id, patch)
+            )
+          }
+          onDelete={(id) =>
+            runGuardedWrite(() => deletePrayerItem(currentStudent.id, id))
+          }
+        />
+      );
+    }
+
+    if (activeSection === 'torah') {
+      return (
+        <TorahSection
+          student={currentStudent}
+          milestones={torahMilestones}
+          role={effectiveDisplayRole}
+          onAdd={(data) =>
+            runGuardedWrite(() =>
+              addTorahMilestone(currentStudent.id, {
+                ...data,
+                createdByUid: actorUid,
+                createdByName: actorName,
+                createdByRole: actualRole,
+              })
+            )
+          }
+          onUpdate={(id, patch) =>
+            runGuardedWrite(() =>
+              updateTorahMilestone(currentStudent.id, id, patch)
+            )
+          }
+          onDelete={(id) =>
+            runGuardedWrite(() => deleteTorahMilestone(currentStudent.id, id))
+          }
+        />
+      );
+    }
+
+    if (activeSection === 'tutoring') {
+      return (
+        <TutoringSection
+          sessions={tutoringSessions}
+          role={effectiveDisplayRole}
+          actorName={actorName}
+          onAdd={(data) =>
+            runGuardedWrite(() =>
+              addTutoringSession(currentStudent.id, {
+                ...data,
+                createdByUid: actorUid,
+                createdByName: actorName,
+                createdByRole: actualRole,
+              })
+            )
+          }
+          onUpdate={(id, patch) =>
+            runGuardedWrite(() =>
+              updateTutoringSession(currentStudent.id, id, patch)
+            )
+          }
+          onDelete={(id) =>
+            runGuardedWrite(() => deleteTutoringSession(currentStudent.id, id))
+          }
+        />
+      );
+    }
+
+    if (activeSection === 'mitzvah') {
+      return (
+        <MitzvahSection
+          entries={mitzvahProjects}
+          role={effectiveDisplayRole}
+          actorUid={actorUid}
+          onAdd={(data) =>
+            runGuardedWrite(() =>
+              addMitzvahEntry(currentStudent.id, {
+                ...data,
+                createdByUid: actorUid,
+                createdByName: actorName,
+                createdByRole: actualRole,
+              })
+            )
+          }
+          onUpdate={(id, patch) =>
+            runGuardedWrite(() =>
+              updateMitzvahEntry(currentStudent.id, id, patch)
+            )
+          }
+          onDelete={(id) =>
+            runGuardedWrite(() => deleteMitzvahEntry(currentStudent.id, id))
+          }
+        />
+      );
+    }
+
+    if (activeSection === 'notes') {
+      return (
+        <NotesSection
+          notes={notes}
+          role={effectiveDisplayRole}
+          actorUid={actorUid}
+          onAdd={(data) =>
+            runGuardedWrite(() =>
+              addSharedNote(currentStudent.id, {
+                ...data,
+                createdByUid: actorUid,
+                createdByName: actorName,
+                createdByRole: actualRole,
+              })
+            )
+          }
+          onDelete={(id) =>
+            runGuardedWrite(() => deleteSharedNote(currentStudent.id, id))
+          }
+        />
+      );
+    }
+
+    return (
+      <OverviewSection
+        student={currentStudent}
+        role={effectiveDisplayRole}
+        prayers={prayers}
+        torahMilestones={torahMilestones}
+        tutoringSessions={tutoringSessions}
+        mitzvahProjects={mitzvahProjects}
+        allEvents={allCalendarEvents}
+        notes={notes}
+        onNavigate={setActiveSection}
+      />
+    );
+  }
+
+  const adminCongregationNav: {
+    id: AppSection;
+    label: string;
+    icon: typeof LayoutDashboard;
+    count?: number;
+  }[] = [
+    {
+      id: 'cohort',
+      label: 'Cohort Dashboard',
+      icon: LayoutDashboard,
+      count: visibleStudents.length,
+    },
+    {
+      id: 'intake',
+      label: 'Intake Portal',
+      icon: ClipboardList,
+      count: pendingIntakeCount || undefined,
+    },
+    ...(actualRole === 'temple_admin'
+      ? [
+          {
+            id: 'shulcloud' as AppSection,
+            label: 'ShulCloud Sync',
+            icon: CloudDownload,
+          },
+        ]
+      : []),
+    { id: 'people', label: 'People & Roles', icon: Users },
+  ];
+
+  const studentFileNav: {
+    id: AppSection;
+    label: string;
+    icon: typeof LayoutDashboard;
+    count?: number;
+  }[] = [
+    { id: 'overview', label: 'Student Overview', icon: Home },
+    { id: 'prayers', label: 'Prayers', icon: BookOpen, count: prayers.length },
+    {
+      id: 'torah',
+      label: 'Torah Portion',
+      icon: ScrollText,
+      count: torahMilestones.length,
+    },
+    {
+      id: 'tutoring',
+      label: 'Tutoring',
+      icon: Clock,
+      count: tutoringSessions.length,
+    },
+    {
+      id: 'mitzvah',
+      label: 'Mitzvah Project',
+      icon: HeartHandshake,
+      count: mitzvahProjects.length,
+    },
+    {
+      id: 'calendar',
+      label: 'Calendar',
+      icon: CalendarIcon,
+      count: allCalendarEvents.length,
+    },
+    {
+      id: 'notes',
+      label: 'Notes & Access',
+      icon: MessageSquareLock,
+      count: notes.length,
+    },
+  ];
+
+  const familyNav: {
+    id: AppSection;
+    label: string;
+    icon: typeof LayoutDashboard;
+    count?: number;
+  }[] = [
+    { id: 'overview', label: 'My Journey', icon: Home },
+    { id: 'prayers', label: 'Prayers', icon: BookOpen, count: prayers.length },
+    {
+      id: 'torah',
+      label: 'Torah & D’var Torah',
+      icon: ScrollText,
+      count: torahMilestones.length,
+    },
+    {
+      id: 'tutoring',
+      label: 'Tutoring & Homework',
+      icon: Clock,
+      count: tutoringSessions.length,
+    },
+    {
+      id: 'mitzvah',
+      label: 'Mitzvah Project',
+      icon: HeartHandshake,
+      count: mitzvahProjects.length,
+    },
+    {
+      id: 'calendar',
+      label: 'Family Calendar',
+      icon: CalendarIcon,
+      count: allCalendarEvents.length,
+    },
+    {
+      id: 'notes',
+      label: 'Messages & Notes',
+      icon: MessageSquareLock,
+      count: notes.length,
+    },
+    { id: 'intake', label: 'Intake Form', icon: ClipboardList },
+  ];
+
+  const alertsBlock = (
+    <>
+      {bannerMessage && (
+        <div className="alert-banner alert-info" role="status">
+          <span>{bannerMessage}</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setBannerMessage(null)}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {(errorMessage || standaloneAuthUrl || isEmbeddedPreview()) && (
+        <div className="alert-banner alert-warn" role="alert">
+          <div>
+            {errorMessage && <div>{errorMessage}</div>}
+            {(standaloneAuthUrl || isEmbeddedPreview()) && !authUser && (
+              <div style={{ marginTop: errorMessage ? 6 : 0 }}>
+                <a
+                  href={standaloneAuthUrl || getStandaloneBrowserUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontWeight: 600 }}
+                >
+                  Open in Browser to Sign In
+                </a>
+              </div>
+            )}
+          </div>
+          {errorMessage && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setErrorMessage(null)}
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
 
   return (
     <div className="app-shell">
@@ -537,7 +1281,7 @@ export default function App() {
         <div className="preview-banner" role="region" aria-label="Interactive role preview">
           <div className="preview-banner-left">
             <span className="preview-label">
-              <Eye size={14} /> Interactive Preview — Inspect Access Level:
+              <Eye size={14} /> Interactive Preview — Inspect Role:
             </span>
             <div className="role-switcher-group">
               {PREVIEW_ROLES.map((r) => (
@@ -545,7 +1289,16 @@ export default function App() {
                   key={r}
                   type="button"
                   className={`role-switch-btn ${previewRole === r ? 'active' : ''}`}
-                  onClick={() => setPreviewRole(r)}
+                  onClick={() => {
+                    setPreviewRole(r);
+                    if (r === 'parent' || r === 'student') {
+                      setPortalMode('family');
+                      setActiveSection('overview');
+                    } else {
+                      setPortalMode('admin');
+                      setActiveSection('cohort');
+                    }
+                  }}
                 >
                   {ROLE_META[r].label}
                 </button>
@@ -565,22 +1318,58 @@ export default function App() {
 
       <header className="topbar">
         <div className="topbar-left">
-          <button
-            type="button"
-            className="mobile-menu-btn"
-            aria-label="Toggle navigation menu"
-            onClick={() => setMobileNavOpen((prev) => !prev)}
-          >
-            {mobileNavOpen ? <X size={19} /> : <Menu size={19} />}
-          </button>
+          {effectivePortal === 'admin' && (
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-label="Toggle navigation menu"
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+            >
+              {mobileNavOpen ? <X size={19} /> : <Menu size={19} />}
+            </button>
+          )}
           <div className="brand-mark">
             <div className="brand-emblem">ד</div>
             <div className="brand-text">
               <span className="brand-title">Dor L’Dor</span>
-              <span className="brand-subtitle">{congregationTitle}</span>
+              <span className="brand-subtitle">
+                {congregationTitle} ·{' '}
+                {effectivePortal === 'admin'
+                  ? 'Admin & Clergy Portal'
+                  : 'Student & Parent Portal'}
+              </span>
             </div>
           </div>
         </div>
+
+        {canUseAdminPortal && (
+          <div className="portal-switcher" role="tablist" aria-label="Portal View Switcher">
+            <button
+              type="button"
+              id="switch-admin-view"
+              className={`portal-switch-btn ${effectivePortal === 'admin' ? 'active' : ''}`}
+              onClick={() => switchPortalMode('admin')}
+            >
+              <Shield size={14} /> Admin View
+            </button>
+            <button
+              type="button"
+              id="switch-family-view"
+              className={`portal-switch-btn ${effectivePortal === 'family' ? 'active' : ''}`}
+              onClick={() => switchPortalMode('family')}
+            >
+              <Home size={14} /> Student / Parent View
+            </button>
+            <button
+              type="button"
+              id="switch-intake-view"
+              className="portal-switch-btn"
+              onClick={() => switchPortalMode('intake')}
+            >
+              <ClipboardList size={14} /> Intake Site
+            </button>
+          </div>
+        )}
 
         <div className="topbar-right">
           {visibleStudents.length > 0 && (
@@ -605,7 +1394,7 @@ export default function App() {
           {authUser ? (
             <div className="account-pill">
               <Shield size={14} style={{ color: 'var(--brand-primary)' }} />
-              <strong>{ROLE_META[activeRole].shortLabel}</strong>
+              <strong>{ROLE_META[actualRole].shortLabel}</strong>
               <span style={{ color: 'var(--ink-muted)' }}>·</span>
               <span>{userProfile?.displayName || authUser.email}</span>
               <button
@@ -625,32 +1414,56 @@ export default function App() {
               className="btn btn-primary btn-sm"
               onClick={handleSignInClick}
             >
-              <LogIn size={14} /> Sign in with Google
+              <LogIn size={14} /> Sign in
             </button>
           )}
         </div>
       </header>
 
-      <div className="workspace-body">
-        <aside className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
-          <nav className="nav-list" aria-label="Workspace sections">
-            {navItems.map((item) => {
+      {effectivePortal === 'family' ? (
+        <main className="family-portal-shell">
+          {canUseAdminPortal && (
+            <div className="family-preview-strip">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <strong>Previewing Student / Parent Portal</strong>
+                <span style={{ color: 'var(--ink-secondary)' }}>as:</span>
+                <button
+                  type="button"
+                  className={`filter-chip ${familyPreviewRole === 'parent' ? 'active' : ''}`}
+                  onClick={() => setFamilyPreviewRole('parent')}
+                >
+                  Parent View
+                </button>
+                <button
+                  type="button"
+                  className={`filter-chip ${familyPreviewRole === 'student' ? 'active' : ''}`}
+                  onClick={() => setFamilyPreviewRole('student')}
+                >
+                  Student View
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => switchPortalMode('admin')}
+              >
+                <ArrowLeft size={14} /> Return to Admin View
+              </button>
+            </div>
+          )}
+
+          <nav className="family-nav-bar" aria-label="Student and Parent Portal Navigation">
+            {familyNav.map((item) => {
               const Icon = item.icon;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  id={`nav-${item.id}`}
-                  className={`nav-item ${activeSection === item.id ? 'active' : ''}`}
-                  onClick={() => {
-                    setActiveSection(item.id);
-                    setMobileNavOpen(false);
-                  }}
+                  className={`family-nav-tab ${activeSection === item.id ? 'active' : ''}`}
+                  onClick={() => setActiveSection(item.id)}
                 >
-                  <span className="nav-item-main">
-                    <Icon size={17} />
-                    <span>{item.label}</span>
-                  </span>
+                  <Icon size={16} />
+                  <span>{item.label}</span>
                   {typeof item.count === 'number' && (
                     <span className="nav-count">{item.count}</span>
                   )}
@@ -659,310 +1472,93 @@ export default function App() {
             })}
           </nav>
 
-          <div className="sidebar-role-card">
-            <div className="sidebar-role-title">
-              <Shield size={14} style={{ color: 'var(--brand-primary)' }} />
-              <span>{ROLE_META[activeRole].label} Access</span>
-            </div>
-            <p className="sidebar-role-desc">{ROLE_META[activeRole].studentScope}</p>
-            <div className="tier-chips-wrap">
-              {getVisibleLevels(activeRole).map((lvl) => (
-                <span
-                  key={lvl}
-                  className={`badge ${ACCESS_LEVEL_META[lvl].badgeClass}`}
-                >
-                  {ACCESS_LEVEL_META[lvl].label}
-                </span>
-              ))}
-            </div>
-          </div>
-        </aside>
-
-        <main className="main-content">
-          {bannerMessage && (
-            <div className="alert-banner alert-info" role="status">
-              <span>{bannerMessage}</span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setBannerMessage(null)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-          )}
-
-          {(errorMessage || standaloneAuthUrl || isEmbeddedPreview()) && (
-            <div className="alert-banner alert-warn" role="alert">
-              <div>
-                {errorMessage && <div>{errorMessage}</div>}
-                {(standaloneAuthUrl || isEmbeddedPreview()) && !authUser && (
-                  <div style={{ marginTop: errorMessage ? 6 : 0 }}>
-                    <a
-                      href={standaloneAuthUrl || getStandaloneBrowserUrl()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ fontWeight: 600 }}
-                    >
-                      Open in Browser to Sign In
-                    </a>
-                  </div>
-                )}
-              </div>
-              {errorMessage && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setErrorMessage(null)}
-                >
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-          )}
-
-          {!currentStudent && activeSection !== 'people' && activeSection !== 'calendar' ? (
-            <div className="empty-state">
-              <h3>No student assigned yet</h3>
-              <p>
-                {activeRole === 'temple_admin'
-                  ? 'Add your first B’nai Mitzvah student in People & Roles to begin tracking prayers, Torah portions, tutoring, and mitzvah projects.'
-                  : 'Ask a Temple Administrator to link your account to a student profile.'}
-              </p>
-              {activeRole === 'temple_admin' && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ marginTop: 12 }}
-                  onClick={() => setActiveSection('people')}
-                >
-                  Go to People & Roles
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
-              {activeSection === 'overview' && currentStudent && (
-                <OverviewSection
-                  student={currentStudent}
-                  role={activeRole}
-                  prayers={prayers}
-                  torahMilestones={torahMilestones}
-                  tutoringSessions={tutoringSessions}
-                  mitzvahProjects={mitzvahProjects}
-                  allEvents={allCalendarEvents}
-                  notes={notes}
-                  onNavigate={setActiveSection}
-                />
-              )}
-
-              {activeSection === 'prayers' && currentStudent && (
-                <PrayersSection
-                  prayers={prayers}
-                  role={activeRole}
-                  actorName={actorName}
-                  onAdd={(data) =>
-                    runGuardedWrite(() =>
-                      addPrayerItem(currentStudent.id, {
-                        ...data,
-                        createdByUid: actorUid,
-                        createdByName: actorName,
-                        createdByRole: activeRole,
-                      })
-                    )
-                  }
-                  onUpdate={(id, patch) =>
-                    runGuardedWrite(() =>
-                      updatePrayerItem(currentStudent.id, id, patch)
-                    )
-                  }
-                  onDelete={(id) =>
-                    runGuardedWrite(() => deletePrayerItem(currentStudent.id, id))
-                  }
-                />
-              )}
-
-              {activeSection === 'torah' && currentStudent && (
-                <TorahSection
-                  student={currentStudent}
-                  milestones={torahMilestones}
-                  role={activeRole}
-                  onAdd={(data) =>
-                    runGuardedWrite(() =>
-                      addTorahMilestone(currentStudent.id, {
-                        ...data,
-                        createdByUid: actorUid,
-                        createdByName: actorName,
-                        createdByRole: activeRole,
-                      })
-                    )
-                  }
-                  onUpdate={(id, patch) =>
-                    runGuardedWrite(() =>
-                      updateTorahMilestone(currentStudent.id, id, patch)
-                    )
-                  }
-                  onDelete={(id) =>
-                    runGuardedWrite(() =>
-                      deleteTorahMilestone(currentStudent.id, id)
-                    )
-                  }
-                />
-              )}
-
-              {activeSection === 'tutoring' && currentStudent && (
-                <TutoringSection
-                  sessions={tutoringSessions}
-                  role={activeRole}
-                  actorName={actorName}
-                  onAdd={(data) =>
-                    runGuardedWrite(() =>
-                      addTutoringSession(currentStudent.id, {
-                        ...data,
-                        createdByUid: actorUid,
-                        createdByName: actorName,
-                        createdByRole: activeRole,
-                      })
-                    )
-                  }
-                  onUpdate={(id, patch) =>
-                    runGuardedWrite(() =>
-                      updateTutoringSession(currentStudent.id, id, patch)
-                    )
-                  }
-                  onDelete={(id) =>
-                    runGuardedWrite(() =>
-                      deleteTutoringSession(currentStudent.id, id)
-                    )
-                  }
-                />
-              )}
-
-              {activeSection === 'mitzvah' && currentStudent && (
-                <MitzvahSection
-                  entries={mitzvahProjects}
-                  role={activeRole}
-                  actorUid={actorUid}
-                  onAdd={(data) =>
-                    runGuardedWrite(() =>
-                      addMitzvahEntry(currentStudent.id, {
-                        ...data,
-                        createdByUid: actorUid,
-                        createdByName: actorName,
-                        createdByRole: activeRole,
-                      })
-                    )
-                  }
-                  onUpdate={(id, patch) =>
-                    runGuardedWrite(() =>
-                      updateMitzvahEntry(currentStudent.id, id, patch)
-                    )
-                  }
-                  onDelete={(id) =>
-                    runGuardedWrite(() =>
-                      deleteMitzvahEntry(currentStudent.id, id)
-                    )
-                  }
-                />
-              )}
-
-              {activeSection === 'calendar' && (
-                <CalendarSection
-                  student={currentStudent}
-                  events={allCalendarEvents}
-                  role={activeRole}
-                  actorUid={actorUid}
-                  onAddEvent={(scope, data) =>
-                    runGuardedWrite(() =>
-                      addCalendarEvent(
-                        scope === 'student' && currentStudent
-                          ? currentStudent.id
-                          : null,
-                        {
-                          ...data,
-                          createdByUid: actorUid,
-                          createdByName: actorName,
-                          createdByRole: activeRole,
-                        }
-                      )
-                    )
-                  }
-                  onDeleteEvent={(isCong, id) =>
-                    runGuardedWrite(() =>
-                      deleteCalendarEvent(
-                        isCong ? null : currentStudent?.id || null,
-                        id
-                      )
-                    )
-                  }
-                />
-              )}
-
-              {activeSection === 'notes' && currentStudent && (
-                <NotesSection
-                  notes={notes}
-                  role={activeRole}
-                  actorUid={actorUid}
-                  onAdd={(data) =>
-                    runGuardedWrite(() =>
-                      addSharedNote(currentStudent.id, {
-                        ...data,
-                        createdByUid: actorUid,
-                        createdByName: actorName,
-                        createdByRole: activeRole,
-                      })
-                    )
-                  }
-                  onDelete={(id) =>
-                    runGuardedWrite(() => deleteSharedNote(currentStudent.id, id))
-                  }
-                />
-              )}
-
-              {activeSection === 'people' && (
-                <PeopleSection
-                  role={activeRole}
-                  isLive={isLive}
-                  students={visibleStudents}
-                  users={adminUsers}
-                  invites={adminInvites}
-                  onCreateStudent={(data) =>
-                    runGuardedWrite(async () => {
-                      const id = await createStudent({
-                        ...data,
-                        createdByUid: actorUid,
-                      });
-                      setSelectedStudentId(id);
-                      setBannerMessage(`Added student ${data.fullName}.`);
-                    })
-                  }
-                  onCreateInvite={(data) =>
-                    runGuardedWrite(async () => {
-                      await createOrUpdateInvite({
-                        ...data,
-                        invitedByUid: actorUid,
-                        invitedByName: actorName,
-                      });
-                      setBannerMessage(
-                        `Saved invitation for ${data.email} (${ROLE_META[data.role].label}).`
-                      );
-                    })
-                  }
-                  onDeleteInvite={(emailLower) =>
-                    runGuardedWrite(() => deleteInvite(emailLower))
-                  }
-                  onUpdateUser={(uid, newRole, assignedIds, title) =>
-                    runGuardedWrite(async () => {
-                      await updateUserAccess(uid, newRole, assignedIds, title);
-                      setBannerMessage('Updated user access and student assignments.');
-                    })
-                  }
-                />
-              )}
-            </>
-          )}
+          {alertsBlock}
+          {renderActiveSection()}
         </main>
-      </div>
+      ) : (
+        <div className="workspace-body">
+          <aside className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
+            <nav className="nav-list" aria-label="Admin and Clergy navigation">
+              <div className="nav-section-label">Congregation Admin</div>
+              {adminCongregationNav.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    id={`nav-${item.id}`}
+                    className={`nav-item ${activeSection === item.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveSection(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <span className="nav-item-main">
+                      <Icon size={17} />
+                      <span>{item.label}</span>
+                    </span>
+                    {typeof item.count === 'number' && (
+                      <span className="nav-count">{item.count}</span>
+                    )}
+                  </button>
+                );
+              })}
+
+              <div className="nav-section-label" style={{ marginTop: 8 }}>
+                Student Prep File
+              </div>
+              {studentFileNav.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    id={`nav-${item.id}`}
+                    className={`nav-item ${activeSection === item.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveSection(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <span className="nav-item-main">
+                      <Icon size={17} />
+                      <span>{item.label}</span>
+                    </span>
+                    {typeof item.count === 'number' && (
+                      <span className="nav-count">{item.count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="sidebar-role-card">
+              <div className="sidebar-role-title">
+                <Shield size={14} style={{ color: 'var(--brand-primary)' }} />
+                <span>{ROLE_META[actualRole].label} Access</span>
+              </div>
+              <p className="sidebar-role-desc">
+                {ROLE_META[actualRole].studentScope}
+              </p>
+              <div className="tier-chips-wrap">
+                {getVisibleLevels(actualRole).map((lvl) => (
+                  <span
+                    key={lvl}
+                    className={`badge ${ACCESS_LEVEL_META[lvl].badgeClass}`}
+                  >
+                    {ACCESS_LEVEL_META[lvl].label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </aside>
+
+          <main className="main-content">
+            {alertsBlock}
+            {renderActiveSection()}
+          </main>
+        </div>
+      )}
     </div>
   );
 }
