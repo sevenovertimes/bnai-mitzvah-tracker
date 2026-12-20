@@ -47,6 +47,32 @@ export async function fetchTempleConfig(): Promise<TempleConfig | null> {
   }
 }
 
+export function subscribeTempleConfig(
+  onChange: (cfg: TempleConfig | null) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'config', 'temple'),
+    (snap) => {
+      onChange(snap.exists() ? (snap.data() as TempleConfig) : null);
+    },
+    (err) => handleFirestoreError(err, OperationType.GET, 'config/temple')
+  );
+}
+
+export async function updateTempleConfig(
+  patch: Omit<TempleConfig, 'founderUid' | 'createdAt' | 'updatedAt'>
+): Promise<void> {
+  const path = 'config/temple';
+  try {
+    await updateDoc(doc(db, 'config', 'temple'), {
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function bootstrapTemple(
   congregationName: string,
   user: User
@@ -58,8 +84,22 @@ export async function bootstrapTemple(
 
   const config: TempleConfig = {
     congregationName: cleanName,
+    denomination: '',
+    streetAddress: '',
+    cityStateZip: '',
+    phone: '',
+    contactEmail: '',
+    websiteUrl: '',
+    defaultLocation: 'Main Sanctuary',
+    coordinatorName: '',
+    coordinatorEmail: '',
+    officeHours: '',
+    inIsraelDefault: false,
+    mitzvahHoursGoal: 18,
+    welcomeNote: '',
     founderUid: user.uid,
     createdAt: now,
+    updatedAt: now,
   };
 
   try {

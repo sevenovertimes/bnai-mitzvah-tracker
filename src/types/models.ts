@@ -109,8 +109,22 @@ export type NoteCategory =
 
 export interface TempleConfig {
   congregationName: string;
+  denomination?: string;
+  streetAddress?: string;
+  cityStateZip?: string;
+  phone?: string;
+  contactEmail?: string;
+  websiteUrl?: string;
+  defaultLocation?: string;
+  coordinatorName?: string;
+  coordinatorEmail?: string;
+  officeHours?: string;
+  inIsraelDefault?: boolean;
+  mitzvahHoursGoal?: number;
+  welcomeNote?: string;
   founderUid: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ShulCloudConfig {
@@ -310,6 +324,7 @@ export type AppSection =
   | 'cohort'
   | 'intake'
   | 'shulcloud'
+  | 'settings'
   | 'overview'
   | 'prayers'
   | 'torah'

@@ -871,3 +871,36 @@ export const SAMPLE_INTAKES: IntakeSubmission[] = [
     updatedAt: '2026-12-19T16:20:00.000Z',
   },
 ];
+
+export const SAMPLE_TEMPLE_CONFIG: {
+  congregationName: string;
+  denomination: string;
+  streetAddress: string;
+  cityStateZip: string;
+  phone: string;
+  contactEmail: string;
+  websiteUrl: string;
+  defaultLocation: string;
+  coordinatorName: string;
+  coordinatorEmail: string;
+  officeHours: string;
+  inIsraelDefault: boolean;
+  mitzvahHoursGoal: number;
+  welcomeNote: string;
+} = {
+  congregationName: 'Congregation Beit Shalom',
+  denomination: 'Conservative / Egalitarian',
+  streetAddress: '1800 Olive Tree Boulevard',
+  cityStateZip: 'Brookline, MA 02445',
+  phone: '(617) 555-0184',
+  contactEmail: 'office@beitshalom.example.org',
+  websiteUrl: 'https://beitshalom.example.org',
+  defaultLocation: 'Main Sanctuary',
+  coordinatorName: 'Hannah Weiss, B’nai Mitzvah Coordinator',
+  coordinatorEmail: 'bnaimitzvah@beitshalom.example.org',
+  officeHours: 'Mon–Thu 9:00 AM–5:00 PM · Fri 9:00 AM–2:00 PM',
+  inIsraelDefault: false,
+  mitzvahHoursGoal: 18,
+  welcomeNote:
+    'Mazal tov on beginning your family’s B’nai Mitzvah journey! Reach out to our clergy and education office anytime with scheduling, tutoring, or sanctuary questions.',
+};

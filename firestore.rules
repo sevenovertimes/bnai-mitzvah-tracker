@@ -171,6 +171,11 @@ service cloud.firestore {
         || (data[field] is string && (data[field] == '' || (data[field].size() <= maxLen && data[field].matches("^https://.*"))));
     }
 
+    function isOptionalWebUrl(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string && (data[field] == '' || (data[field].size() <= maxLen && (data[field].matches("^https://.*") || data[field].matches("^http://.*")))));
+    }
+
     function isValidStudentIdList(ids) {
       return ids is list
         && ids.size() <= 25
@@ -185,10 +190,30 @@ service cloud.firestore {
 
     function isValidTempleConfig(data) {
       return data.keys().hasAll(['congregationName', 'founderUid', 'createdAt'])
-        && data.keys().hasOnly(['congregationName', 'founderUid', 'createdAt'])
+        && data.keys().hasOnly([
+          'congregationName', 'denomination', 'streetAddress', 'cityStateZip',
+          'phone', 'contactEmail', 'websiteUrl', 'defaultLocation',
+          'coordinatorName', 'coordinatorEmail', 'officeHours',
+          'inIsraelDefault', 'mitzvahHoursGoal', 'welcomeNote',
+          'founderUid', 'createdAt', 'updatedAt'
+        ])
         && isNonEmptyString(data.congregationName, 120)
+        && isOptionalString(data, 'denomination', 80)
+        && isOptionalString(data, 'streetAddress', 200)
+        && isOptionalString(data, 'cityStateZip', 120)
+        && isOptionalString(data, 'phone', 40)
+        && isOptionalEmail(data, 'contactEmail')
+        && isOptionalWebUrl(data, 'websiteUrl', 300)
+        && isOptionalString(data, 'defaultLocation', 140)
+        && isOptionalString(data, 'coordinatorName', 120)
+        && isOptionalEmail(data, 'coordinatorEmail')
+        && isOptionalString(data, 'officeHours', 160)
+        && (!('inIsraelDefault' in data) || data.inIsraelDefault is bool)
+        && (!('mitzvahHoursGoal' in data) || (data.mitzvahHoursGoal is number && data.mitzvahHoursGoal >= 1 && data.mitzvahHoursGoal <= 200))
+        && isOptionalString(data, 'welcomeNote', 1000)
         && isNonEmptyString(data.founderUid, 128)
-        && isNonEmptyString(data.createdAt, 40);
+        && isNonEmptyString(data.createdAt, 40)
+        && isOptionalString(data, 'updatedAt', 40);
     }
 
     function isValidShulCloudConfig(data) {

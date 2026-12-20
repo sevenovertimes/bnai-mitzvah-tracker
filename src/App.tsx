@@ -8,17 +8,23 @@ import {
   Clock,
   CloudDownload,
   Eye,
+  Globe,
   HeartHandshake,
   Home,
   LayoutDashboard,
   Lock,
   LogIn,
   LogOut,
+  Mail,
+  MapPin,
   Menu,
   MessageSquareLock,
+  Phone,
   ScrollText,
+  Settings,
   Shield,
   Sparkles,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -36,7 +42,11 @@ import {
   isStaffRole,
   ROLE_META,
 } from './lib/permissions';
-import { SAMPLE_CONGREGATION, SAMPLE_INTAKES } from './lib/sampleData';
+import {
+  SAMPLE_CONGREGATION,
+  SAMPLE_INTAKES,
+  SAMPLE_TEMPLE_CONFIG,
+} from './lib/sampleData';
 import type { ShulCloudCandidateRow } from './lib/shulcloud';
 import {
   addCalendarEvent,
@@ -69,10 +79,12 @@ import {
   subscribeShulCloudConfig,
   subscribeStudents,
   subscribeStudentWorkspace,
+  subscribeTempleConfig,
   subscribeUserProfile,
   updateIntakeRecord,
   updateMitzvahEntry,
   updatePrayerItem,
+  updateTempleConfig,
   updateTorahMilestone,
   updateTutoringSession,
   updateUserAccess,
@@ -103,6 +115,7 @@ import { OverviewSection } from './components/OverviewSection';
 import { PeopleSection } from './components/PeopleSection';
 import { PrayersSection } from './components/PrayersSection';
 import { ShulCloudSection } from './components/ShulCloudSection';
+import { TempleSettingsSection } from './components/TempleSettingsSection';
 import { TorahSection } from './components/TorahSection';
 import { TutoringSection } from './components/TutoringSection';
 
@@ -195,7 +208,12 @@ export default function App() {
       url.searchParams.set('view', 'intake');
     } else if (next === 'family') {
       url.searchParams.set('view', 'family');
-      if (activeSection === 'cohort' || activeSection === 'shulcloud' || activeSection === 'people') {
+      if (
+        activeSection === 'cohort' ||
+        activeSection === 'shulcloud' ||
+        activeSection === 'people' ||
+        activeSection === 'settings'
+      ) {
         setActiveSection('overview');
       }
     } else {
@@ -243,13 +261,20 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Live user profile listener
+  // Live temple config & user profile listeners
   useEffect(() => {
     if (!authUser || !templeConfig) return;
-    return subscribeUserProfile(authUser.uid, (prof) => {
+    const u1 = subscribeUserProfile(authUser.uid, (prof) => {
       if (prof) setUserProfile(prof);
     });
-  }, [authUser, templeConfig]);
+    const u2 = subscribeTempleConfig((cfg) => {
+      if (cfg) setTempleConfig(cfg);
+    });
+    return () => {
+      u1();
+      u2();
+    };
+  }, [authUser, Boolean(templeConfig)]);
 
   // Live students listener
   useEffect(() => {
@@ -589,8 +614,147 @@ export default function App() {
   const actorName =
     userProfile?.displayName ||
     `${ROLE_META[effectiveDisplayRole].label} (Preview)`;
-  const congregationTitle =
-    templeConfig?.congregationName || SAMPLE_CONGREGATION.congregationName;
+  const activeTempleSettings = useMemo(
+    () => ({
+      congregationName:
+        templeConfig?.congregationName || SAMPLE_TEMPLE_CONFIG.congregationName,
+      denomination:
+        templeConfig !== null
+          ? templeConfig.denomination || ''
+          : SAMPLE_TEMPLE_CONFIG.denomination,
+      streetAddress:
+        templeConfig !== null
+          ? templeConfig.streetAddress || ''
+          : SAMPLE_TEMPLE_CONFIG.streetAddress,
+      cityStateZip:
+        templeConfig !== null
+          ? templeConfig.cityStateZip || ''
+          : SAMPLE_TEMPLE_CONFIG.cityStateZip,
+      phone:
+        templeConfig !== null ? templeConfig.phone || '' : SAMPLE_TEMPLE_CONFIG.phone,
+      contactEmail:
+        templeConfig !== null
+          ? templeConfig.contactEmail || ''
+          : SAMPLE_TEMPLE_CONFIG.contactEmail,
+      websiteUrl:
+        templeConfig !== null
+          ? templeConfig.websiteUrl || ''
+          : SAMPLE_TEMPLE_CONFIG.websiteUrl,
+      defaultLocation:
+        templeConfig !== null
+          ? templeConfig.defaultLocation || 'Main Sanctuary'
+          : SAMPLE_TEMPLE_CONFIG.defaultLocation,
+      coordinatorName:
+        templeConfig !== null
+          ? templeConfig.coordinatorName || ''
+          : SAMPLE_TEMPLE_CONFIG.coordinatorName,
+      coordinatorEmail:
+        templeConfig !== null
+          ? templeConfig.coordinatorEmail || ''
+          : SAMPLE_TEMPLE_CONFIG.coordinatorEmail,
+      officeHours:
+        templeConfig !== null
+          ? templeConfig.officeHours || ''
+          : SAMPLE_TEMPLE_CONFIG.officeHours,
+      inIsraelDefault:
+        templeConfig !== null
+          ? Boolean(templeConfig.inIsraelDefault)
+          : SAMPLE_TEMPLE_CONFIG.inIsraelDefault,
+      mitzvahHoursGoal:
+        templeConfig !== null
+          ? templeConfig.mitzvahHoursGoal ?? 18
+          : SAMPLE_TEMPLE_CONFIG.mitzvahHoursGoal,
+      welcomeNote:
+        templeConfig !== null
+          ? templeConfig.welcomeNote || ''
+          : SAMPLE_TEMPLE_CONFIG.welcomeNote,
+    }),
+    [templeConfig]
+  );
+
+  const congregationTitle = activeTempleSettings.congregationName;
+  const fullTempleAddress = [
+    activeTempleSettings.streetAddress,
+    activeTempleSettings.cityStateZip,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const templeContactCard = (
+    <section
+      className="surface-card"
+      style={{ marginTop: 28, background: 'var(--bg-surface)' }}
+      aria-label="Congregation contact information"
+    >
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          gap: 10,
+        }}
+      >
+        <div>
+          <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 18 }}>
+            {activeTempleSettings.congregationName}
+          </strong>
+          {activeTempleSettings.denomination && (
+            <span style={{ color: 'var(--ink-muted)', fontSize: 13, marginLeft: 8 }}>
+              · {activeTempleSettings.denomination}
+            </span>
+          )}
+        </div>
+        {activeTempleSettings.websiteUrl && (
+          <a
+            href={activeTempleSettings.websiteUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ fontSize: 13, fontWeight: 600 }}
+          >
+            <Globe size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
+            Visit Congregation Website
+          </a>
+        )}
+      </div>
+      {activeTempleSettings.welcomeNote && (
+        <p style={{ margin: '8px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+          {activeTempleSettings.welcomeNote}
+        </p>
+      )}
+      <div className="student-meta-strip" style={{ marginTop: 10 }}>
+        {fullTempleAddress && (
+          <span className="meta-item">
+            <MapPin size={14} /> {fullTempleAddress}
+          </span>
+        )}
+        {activeTempleSettings.phone && (
+          <span className="meta-item">
+            <Phone size={14} /> {activeTempleSettings.phone}
+          </span>
+        )}
+        {activeTempleSettings.contactEmail && (
+          <span className="meta-item">
+            <Mail size={14} /> {activeTempleSettings.contactEmail}
+          </span>
+        )}
+        {activeTempleSettings.coordinatorName && (
+          <span className="meta-item">
+            <UserCheck size={14} /> {activeTempleSettings.coordinatorName}
+            {activeTempleSettings.coordinatorEmail
+              ? ` (${activeTempleSettings.coordinatorEmail})`
+              : ''}
+          </span>
+        )}
+        {activeTempleSettings.officeHours && (
+          <span className="meta-item">
+            <Clock size={14} /> {activeTempleSettings.officeHours}
+          </span>
+        )}
+      </div>
+    </section>
+  );
+
   const pendingIntakeCount = intakes.filter(
     (i) => i.status === 'submitted' || i.status === 'in_review'
   ).length;
@@ -751,6 +915,7 @@ export default function App() {
               switchPortalMode(canUseAdminPortal ? 'admin' : 'family')
             }
           />
+          {templeContactCard}
         </main>
       </div>
     );
@@ -857,6 +1022,23 @@ export default function App() {
             runGuardedWrite(() => updateIntakeRecord(id, { status: 'archived' }))
           }
           onDeleteIntake={(id) => runGuardedWrite(() => deleteIntakeRecord(id))}
+        />
+      );
+    }
+
+    if (activeSection === 'settings' && effectivePortal === 'admin') {
+      return (
+        <TempleSettingsSection
+          role={actualRole}
+          config={activeTempleSettings}
+          onSave={(values) =>
+            runGuardedWrite(async () => {
+              await updateTempleConfig(values);
+              setBannerMessage(
+                `Updated congregational settings for ${values.congregationName}.`
+              );
+            })
+          }
         />
       );
     }
@@ -1143,6 +1325,11 @@ export default function App() {
             id: 'shulcloud' as AppSection,
             label: 'ShulCloud Sync',
             icon: CloudDownload,
+          },
+          {
+            id: 'settings' as AppSection,
+            label: 'Temple Settings',
+            icon: Settings,
           },
         ]
       : []),
@@ -1474,6 +1661,7 @@ export default function App() {
 
           {alertsBlock}
           {renderActiveSection()}
+          {templeContactCard}
         </main>
       ) : (
         <div className="workspace-body">

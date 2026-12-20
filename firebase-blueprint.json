@@ -2,12 +2,26 @@
   "entities": {
     "TempleConfig": {
       "title": "Temple Configuration",
-      "description": "Congregation metadata and founding administrator record created once during initial setup.",
+      "description": "Congregation identity, location, office contact info, program defaults, and founding administrator record.",
       "type": "object",
       "properties": {
         "congregationName": { "type": "string", "maxLength": 120 },
+        "denomination": { "type": "string", "maxLength": 80 },
+        "streetAddress": { "type": "string", "maxLength": 200 },
+        "cityStateZip": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "defaultLocation": { "type": "string", "maxLength": 140 },
+        "coordinatorName": { "type": "string", "maxLength": 120 },
+        "coordinatorEmail": { "type": "string", "maxLength": 200 },
+        "officeHours": { "type": "string", "maxLength": 160 },
+        "inIsraelDefault": { "type": "boolean" },
+        "mitzvahHoursGoal": { "type": "number", "minimum": 1, "maximum": 200 },
+        "welcomeNote": { "type": "string", "maxLength": 1000 },
         "founderUid": { "type": "string", "maxLength": 128 },
-        "createdAt": { "type": "string", "maxLength": 40 }
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["congregationName", "founderUid", "createdAt"]
     },

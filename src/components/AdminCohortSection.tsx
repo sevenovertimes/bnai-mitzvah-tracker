@@ -341,6 +341,13 @@ export function AdminCohortSection({
             >
               Manage Rabbis, Cantors & Family Access
             </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => onNavigate('settings')}
+            >
+              Edit Congregational Settings & Contact Info
+            </button>
           </div>
         </section>
       )}
