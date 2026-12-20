@@ -1,0 +1,28 @@
+{
+  "name": "bnai-mitzvah-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview --port ${PORT:-8080}",
+    "lint:rules": "eslint firestore.rules"
+  },
+  "dependencies": {
+    "firebase": "^11.6.1",
+    "lucide-react": "^0.487.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "*",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "eslint": "^9.24.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.2"
+  }
+}

@@ -1,0 +1,658 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - /config/temple: { congregationName: string (<=120), founderUid: string (<=128, immutable), createdAt: string (<=40, immutable) }
+// - /users/{userId}: { uid: string (==userId, immutable), email: string (<=200, immutable), displayName: string (<=120), role: enum(temple_admin|rabbi|cantor|parent|student|pending), title?: string (<=80), assignedStudentIds: list<string> (<=25, unique), createdAt: string (<=40, immutable), updatedAt: string (<=40) }
+// - /invites/{emailLower}: { email: string (==emailLower, lowercased, <=200), displayName?: string (<=120), role: enum(temple_admin|rabbi|cantor|parent|student), title?: string (<=80), assignedStudentIds: list<string> (<=25, unique), invitedByUid: string (<=128), invitedByName?: string (<=120), createdAt: string (<=40) }
+// - /students/{studentId}: { fullName: string (<=120), hebrewName?: string (<=120), ceremonyDate: YYYY-MM-DD, hebrewDate?: string (<=80), parasha: string (<=120), haftarah?: string (<=120), serviceType: enum, assignedRabbiName?: string (<=120), assignedCantorName?: string (<=120), familyContactNames?: string (<=160), createdByUid: string (<=128, immutable), createdAt: string (<=40, immutable), updatedAt: string (<=40) }
+// - /students/{studentId}/prayers/{prayerId}: prayer mastery items with studentConfidence (1..5), practiceCount (0..1000), clergyApproved (bool)
+// - /students/{studentId}/torahMilestones/{milestoneId}: Aliyah/Maftir/Haftarah/Trope/D'var Torah milestones with draftText and clergyFeedback
+// - /students/{studentId}/tutoringSessions/{sessionId}: tutoring logs scoped by accessLevel (student_visible|family_team|clergy_only|admin_only)
+// - /students/{studentId}/mitzvahProjects/{entryId}: mitzvah proposals, hours logs, milestones, reflections with clergyApproved flag
+// - /students/{studentId}/calendarEvents/{eventId}: student calendar events scoped by accessLevel
+// - /students/{studentId}/notes/{noteId}: role-scoped collaborative notes across 4 visibility tiers
+// - /congregationEvents/{eventId}: congregation-wide calendar events scoped by accessLevel
+//
+// Access Matrix:
+// - /config/temple: get: authenticated; list: denied; create: bootstrap admin only (once); update: temple_admin (founderUid/createdAt immutable); delete: denied
+// - /users/{userId}: get: owner or temple_admin; list: temple_admin only; create: self (pending, or bootstrap admin as temple_admin, or exact verified invite match); update: owner (displayName, updatedAt only) or temple_admin (role/assignedStudentIds/title/displayName/updatedAt); delete: temple_admin (cannot delete self)
+// - /invites/{emailLower}: get: temple_admin or verified email owner; list/create/update/delete: temple_admin only (email immutable on update)
+// - /students/{studentId}: get: staff or assigned parent/student; list: staff only; create/update/delete: temple_admin
+// - /students/{studentId}/prayers/{prayerId}: read: staff or assigned parent/student; create: staff or assigned parent (unapproved, no approvedByName); update: staff (full) or assigned parent/student (studentConfidence, practiceCount, studentNotes, updatedAt only); delete: staff
+// - /students/{studentId}/torahMilestones/{milestoneId}: read: staff or assigned parent/student; create: staff or assigned parent (unapproved, no clergyFeedback); update: staff (full) or assigned parent/student (draftText, updatedAt only); delete: staff
+// - /students/{studentId}/tutoringSessions/{sessionId}: read: student-scoped + accessLevel-matched; create/update/delete: staff within writable accessLevel
+// - /students/{studentId}/mitzvahProjects/{entryId}: read: staff or assigned parent/student; create: staff or assigned parent/student (unapproved); update/delete: staff or creator of own unapproved/non-approved entry
+// - /students/{studentId}/calendarEvents/{eventId}: read: student-scoped + accessLevel-matched; create: student-scoped within writable accessLevel; update/delete: staff within writable accessLevel or creator
+// - /students/{studentId}/notes/{noteId}: read: student-scoped + accessLevel-matched; create: student-scoped within writable accessLevel; update/delete: staff within writable accessLevel or creator
+// - /congregationEvents/{eventId}: read: active role + accessLevel-matched; create/update/delete: staff within writable accessLevel
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- Core Authentication & Role Helpers ---
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasVerifiedEmail() {
+      return isAuthenticated()
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '') is string
+        && request.auth.token.get('email', '').size() > 0;
+    }
+
+    function isBootstrapAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.get('email', '').lower() == 'bashukma@gmail.com';
+    }
+
+    function hasUserProfile() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function userRole() {
+      return userProfile().get('role', 'pending');
+    }
+
+    function isTempleAdmin() {
+      return isBootstrapAdmin()
+        || (hasUserProfile() && userRole() == 'temple_admin');
+    }
+
+    function isClergy() {
+      return hasUserProfile() && userRole() in ['rabbi', 'cantor'];
+    }
+
+    function isStaff() {
+      return isTempleAdmin() || isClergy();
+    }
+
+    function isParent() {
+      return hasUserProfile() && userRole() == 'parent';
+    }
+
+    function isStudent() {
+      return hasUserProfile() && userRole() == 'student';
+    }
+
+    function isActiveMember() {
+      return isStaff() || isParent() || isStudent();
+    }
+
+    function isAssignedStudent(studentId) {
+      return hasUserProfile()
+        && (userRole() in ['parent', 'student'])
+        && (studentId in userProfile().get('assignedStudentIds', []));
+    }
+
+    function isParentOf(studentId) {
+      return isParent() && (studentId in userProfile().get('assignedStudentIds', []));
+    }
+
+    function canAccessStudent(studentId) {
+      return isStaff() || isAssignedStudent(studentId);
+    }
+
+    function studentExistsOrCreated(studentId) {
+      return exists(/databases/$(database)/documents/students/$(studentId))
+        || existsAfter(/databases/$(database)/documents/students/$(studentId));
+    }
+
+    function canReadAccessLevel(level) {
+      return isTempleAdmin()
+        || (isClergy() && level in ['student_visible', 'family_team', 'clergy_only'])
+        || (isParent() && level in ['student_visible', 'family_team'])
+        || (isStudent() && level == 'student_visible');
+    }
+
+    function canWriteAccessLevel(level) {
+      return isTempleAdmin()
+        || (isClergy() && level in ['student_visible', 'family_team', 'clergy_only'])
+        || (isParent() && level in ['student_visible', 'family_team'])
+        || (isStudent() && level == 'student_visible');
+    }
+
+    function validAuthorRoleOnCreate(data) {
+      return (isTempleAdmin() && data.createdByRole in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student'])
+        || (hasUserProfile() && data.createdByRole == userRole());
+    }
+
+    // --- Primitive Validation Helpers ---
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    }
+
+    function isOptionalIsoDate(data, field) {
+      return !(field in data)
+        || (data[field] is string && (data[field] == '' || isIsoDate(data[field])));
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 200
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidStudentIdList(ids) {
+      return ids is list
+        && ids.size() <= 25
+        && ids.toSet().size() == ids.size();
+    }
+
+    function isValidAccessLevel(val) {
+      return val in ['student_visible', 'family_team', 'clergy_only', 'admin_only'];
+    }
+
+    // --- Entity Schema Validators ---
+
+    function isValidTempleConfig(data) {
+      return data.keys().hasAll(['congregationName', 'founderUid', 'createdAt'])
+        && data.keys().hasOnly(['congregationName', 'founderUid', 'createdAt'])
+        && isNonEmptyString(data.congregationName, 120)
+        && isNonEmptyString(data.founderUid, 128)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'assignedStudentIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'title', 'assignedStudentIds', 'createdAt', 'updatedAt'])
+        && isNonEmptyString(data.uid, 128)
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && isNonEmptyString(data.displayName, 120)
+        && data.role in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student', 'pending']
+        && isOptionalString(data, 'title', 80)
+        && isValidStudentIdList(data.assignedStudentIds)
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidInvite(data, emailLower) {
+      return data.keys().hasAll(['email', 'role', 'assignedStudentIds', 'invitedByUid', 'createdAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'title', 'assignedStudentIds', 'invitedByUid', 'invitedByName', 'createdAt'])
+        && isValidEmail(data.email)
+        && emailLower == emailLower.lower()
+        && data.email == emailLower
+        && isOptionalString(data, 'displayName', 120)
+        && data.role in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student']
+        && isOptionalString(data, 'title', 80)
+        && isValidStudentIdList(data.assignedStudentIds)
+        && isNonEmptyString(data.invitedByUid, 128)
+        && isOptionalString(data, 'invitedByName', 120)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['fullName', 'ceremonyDate', 'parasha', 'serviceType', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'fullName', 'hebrewName', 'ceremonyDate', 'hebrewDate', 'parasha', 'haftarah',
+          'serviceType', 'assignedRabbiName', 'assignedCantorName', 'familyContactNames',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.fullName, 120)
+        && isOptionalString(data, 'hebrewName', 120)
+        && isIsoDate(data.ceremonyDate)
+        && isOptionalString(data, 'hebrewDate', 80)
+        && isNonEmptyString(data.parasha, 120)
+        && isOptionalString(data, 'haftarah', 120)
+        && data.serviceType in ['Shabbat Morning', 'Shabbat Mincha', 'Havdalah', 'Monday/Thursday Morning', 'Rosh Chodesh']
+        && isOptionalString(data, 'assignedRabbiName', 120)
+        && isOptionalString(data, 'assignedCantorName', 120)
+        && isOptionalString(data, 'familyContactNames', 160)
+        && isNonEmptyString(data.createdByUid, 128)
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidPrayer(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'status', 'clergyApproved', 'studentConfidence',
+          'practiceCount', 'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'hebrewTitle', 'category', 'status', 'clergyApproved', 'approvedByName',
+          'studentConfidence', 'practiceCount', 'studentNotes',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && isNonEmptyString(data.title, 120)
+        && isOptionalString(data, 'hebrewTitle', 120)
+        && data.category in ['Shacharit', 'Torah Service', 'Musaf', 'Blessings', 'Chanting']
+        && data.status in ['not_started', 'learning', 'practicing', 'ready', 'mastered']
+        && data.clergyApproved is bool
+        && isOptionalString(data, 'approvedByName', 120)
+        && data.studentConfidence is int
+        && data.studentConfidence >= 1
+        && data.studentConfidence <= 5
+        && data.practiceCount is int
+        && data.practiceCount >= 0
+        && data.practiceCount <= 1000
+        && isOptionalString(data, 'studentNotes', 1000)
+        && isNonEmptyString(data.createdByUid, 128)
+        && isNonEmptyString(data.createdByName, 120)
+        && data.createdByRole in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student']
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidTorahMilestone(data) {
+      return data.keys().hasAll([
+          'sectionType', 'title', 'status', 'clergyApproved', 'leadRole',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sectionType', 'title', 'verses', 'status', 'clergyApproved', 'leadRole',
+          'draftText', 'clergyFeedback', 'dueDate',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && data.sectionType in ['aliyah', 'maftir', 'haftarah', 'trope', 'dvar_torah']
+        && isNonEmptyString(data.title, 140)
+        && isOptionalString(data, 'verses', 120)
+        && data.status in ['not_started', 'in_progress', 'ready', 'approved']
+        && data.clergyApproved is bool
+        && data.leadRole in ['rabbi', 'cantor', 'student']
+        && isOptionalString(data, 'draftText', 4000)
+        && isOptionalString(data, 'clergyFeedback', 2000)
+        && isOptionalIsoDate(data, 'dueDate')
+        && isNonEmptyString(data.createdByUid, 128)
+        && isNonEmptyString(data.createdByName, 120)
+        && data.createdByRole in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student']
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidTutoringSession(data) {
+      return data.keys().hasAll([
+          'sessionDate', 'durationMinutes', 'instructorName', 'instructorRole',
+          'focusArea', 'attendance', 'accessLevel',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionDate', 'startTime', 'durationMinutes', 'instructorName', 'instructorRole',
+          'focusArea', 'attendance', 'summary', 'homework', 'accessLevel',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && isIsoDate(data.sessionDate)
+        && isOptionalString(data, 'startTime', 20)
+        && data.durationMinutes is int
+        && data.durationMinutes >= 10
+        && data.durationMinutes <= 240
+        && isNonEmptyString(data.instructorName, 120)
+        && data.instructorRole in ['rabbi', 'cantor', 'temple_admin']
+        && data.focusArea in ['prayers', 'torah_cantillation', 'haftarah', 'dvar_torah', 'rehearsal', 'mitzvah_project']
+        && data.attendance in ['scheduled', 'completed', 'cancelled', 'rescheduled']
+        && isOptionalString(data, 'summary', 2000)
+        && isOptionalString(data, 'homework', 1500)
+        && isValidAccessLevel(data.accessLevel)
+        && isNonEmptyString(data.createdByUid, 128)
+        && isNonEmptyString(data.createdByName, 120)
+        && data.createdByRole in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student']
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidMitzvahEntry(data) {
+      return data.keys().hasAll([
+          'entryType', 'title', 'hoursLogged', 'entryDate', 'status', 'clergyApproved',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'entryType', 'title', 'organization', 'description', 'hoursLogged', 'targetHours',
+          'entryDate', 'status', 'clergyApproved',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && data.entryType in ['proposal', 'hours_log', 'milestone', 'reflection']
+        && isNonEmptyString(data.title, 140)
+        && isOptionalString(data, 'organization', 140)
+        && isOptionalString(data, 'description', 2500)
+        && data.hoursLogged is number
+        && data.hoursLogged >= 0
+        && data.hoursLogged <= 500
+        && (!('targetHours' in data) || (data.targetHours is number && data.targetHours >= 0 && data.targetHours <= 500))
+        && isIsoDate(data.entryDate)
+        && data.status in ['planned', 'in_progress', 'submitted', 'approved']
+        && data.clergyApproved is bool
+        && isNonEmptyString(data.createdByUid, 128)
+        && isNonEmptyString(data.createdByName, 120)
+        && data.createdByRole in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student']
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll([
+          'title', 'eventType', 'eventDate', 'accessLevel',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'eventType', 'eventDate', 'startTime', 'endTime',
+          'location', 'description', 'accessLevel', 'studentName',
+          'createdByUid', 'createdByName', 'createdByRole', 'updatedAt'
+        ])
+        && isNonEmptyString(data.title, 140)
+        && data.eventType in ['tutoring', 'rehearsal', 'ceremony', 'deadline', 'mitzvah_day', 'family_meeting', 'temple_event']
+        && isIsoDate(data.eventDate)
+        && isOptionalString(data, 'startTime', 20)
+        && isOptionalString(data, 'endTime', 20)
+        && isOptionalString(data, 'location', 140)
+        && isOptionalString(data, 'description', 1500)
+        && isValidAccessLevel(data.accessLevel)
+        && isOptionalString(data, 'studentName', 120)
+        && isNonEmptyString(data.createdByUid, 128)
+        && isNonEmptyString(data.createdByName, 120)
+        && data.createdByRole in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student']
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll([
+          'title', 'body', 'category', 'accessLevel',
+          'createdByUid', 'createdByName', 'createdByRole', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'body', 'category', 'accessLevel',
+          'createdByUid', 'createdByName', 'createdByRole', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.title, 140)
+        && isNonEmptyString(data.body, 3000)
+        && data.category in ['general', 'prayer', 'torah', 'tutoring', 'mitzvah', 'logistics']
+        && isValidAccessLevel(data.accessLevel)
+        && isNonEmptyString(data.createdByUid, 128)
+        && isNonEmptyString(data.createdByName, 120)
+        && data.createdByRole in ['temple_admin', 'rabbi', 'cantor', 'parent', 'student']
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    // --- Collection Rules ---
+
+    match /config/temple {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isBootstrapAdmin()
+        && !exists(/databases/$(database)/documents/config/temple)
+        && isValidTempleConfig(request.resource.data)
+        && request.resource.data.founderUid == request.auth.uid;
+      allow update: if isTempleAdmin()
+        && isValidTempleConfig(request.resource.data)
+        && areImmutableFieldsUnchanged(['founderUid', 'createdAt']);
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isTempleAdmin();
+      allow list: if isTempleAdmin();
+
+      allow create: if isOwner(userId)
+        && hasVerifiedEmail()
+        && isValidUserProfile(request.resource.data)
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.get('email', '').lower()
+        && (
+          (isBootstrapAdmin() && request.resource.data.role == 'temple_admin' && request.resource.data.assignedStudentIds.size() == 0)
+          || (request.resource.data.role == 'pending' && request.resource.data.assignedStudentIds.size() == 0)
+          || (
+            exists(/databases/$(database)/documents/invites/$(request.auth.token.get('email', '').lower()))
+            && request.resource.data.role == get(/databases/$(database)/documents/invites/$(request.auth.token.get('email', '').lower())).data.role
+            && request.resource.data.assignedStudentIds == get(/databases/$(database)/documents/invites/$(request.auth.token.get('email', '').lower())).data.assignedStudentIds
+          )
+        );
+
+      allow update: if isAuthenticated()
+        && isValidUserProfile(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid', 'email', 'createdAt'])
+        && (
+          isTempleAdmin()
+          || (
+            isOwner(userId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isTempleAdmin() && request.auth.uid != userId;
+    }
+
+    match /invites/{emailLower} {
+      allow get: if isTempleAdmin()
+        || (
+          hasVerifiedEmail()
+          && request.auth.token.get('email', '').lower() == emailLower
+        );
+      allow list: if isTempleAdmin();
+      allow create: if isTempleAdmin()
+        && isValidInvite(request.resource.data, emailLower)
+        && request.resource.data.invitedByUid == request.auth.uid;
+      allow update: if isTempleAdmin()
+        && isValidInvite(request.resource.data, emailLower)
+        && areImmutableFieldsUnchanged(['email'])
+        && request.resource.data.invitedByUid == request.auth.uid;
+      allow delete: if isTempleAdmin();
+    }
+
+    match /students/{studentId} {
+      allow get: if canAccessStudent(studentId);
+      allow list: if isStaff();
+      allow create: if isTempleAdmin()
+        && isValidStudent(request.resource.data)
+        && request.resource.data.createdByUid == request.auth.uid;
+      allow update: if isTempleAdmin()
+        && isValidStudent(request.resource.data)
+        && areImmutableFieldsUnchanged(['createdByUid', 'createdAt']);
+      allow delete: if isTempleAdmin();
+
+      match /prayers/{prayerId} {
+        allow get, list: if canAccessStudent(studentId);
+
+        allow create: if isAuthenticated()
+          && studentExistsOrCreated(studentId)
+          && isValidPrayer(request.resource.data)
+          && request.resource.data.createdByUid == request.auth.uid
+          && validAuthorRoleOnCreate(request.resource.data)
+          && (
+            isStaff()
+            || (
+              isParentOf(studentId)
+              && request.resource.data.clergyApproved == false
+              && request.resource.data.get('approvedByName', '') == ''
+              && request.resource.data.status in ['not_started', 'learning', 'practicing']
+            )
+          );
+
+        allow update: if isAuthenticated()
+          && isValidPrayer(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdByUid', 'createdByName', 'createdByRole'])
+          && (
+            isStaff()
+            || (
+              isAssignedStudent(studentId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['studentConfidence', 'practiceCount', 'studentNotes', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isStaff();
+      }
+
+      match /torahMilestones/{milestoneId} {
+        allow get, list: if canAccessStudent(studentId);
+
+        allow create: if isAuthenticated()
+          && studentExistsOrCreated(studentId)
+          && isValidTorahMilestone(request.resource.data)
+          && request.resource.data.createdByUid == request.auth.uid
+          && validAuthorRoleOnCreate(request.resource.data)
+          && (
+            isStaff()
+            || (
+              isParentOf(studentId)
+              && request.resource.data.clergyApproved == false
+              && request.resource.data.status in ['not_started', 'in_progress']
+              && request.resource.data.get('clergyFeedback', '') == ''
+            )
+          );
+
+        allow update: if isAuthenticated()
+          && isValidTorahMilestone(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdByUid', 'createdByName', 'createdByRole'])
+          && (
+            isStaff()
+            || (
+              isAssignedStudent(studentId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['draftText', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isStaff();
+      }
+
+      match /tutoringSessions/{sessionId} {
+        allow get, list: if canAccessStudent(studentId)
+          && canReadAccessLevel(resource.data.accessLevel);
+
+        allow create: if isStaff()
+          && studentExistsOrCreated(studentId)
+          && isValidTutoringSession(request.resource.data)
+          && canWriteAccessLevel(request.resource.data.accessLevel)
+          && request.resource.data.createdByUid == request.auth.uid
+          && validAuthorRoleOnCreate(request.resource.data);
+
+        allow update: if isStaff()
+          && isValidTutoringSession(request.resource.data)
+          && canWriteAccessLevel(resource.data.accessLevel)
+          && canWriteAccessLevel(request.resource.data.accessLevel)
+          && areImmutableFieldsUnchanged(['createdByUid', 'createdByName', 'createdByRole']);
+
+        allow delete: if isStaff() && canWriteAccessLevel(resource.data.accessLevel);
+      }
+
+      match /mitzvahProjects/{entryId} {
+        allow get, list: if canAccessStudent(studentId);
+
+        allow create: if isAuthenticated()
+          && studentExistsOrCreated(studentId)
+          && isValidMitzvahEntry(request.resource.data)
+          && request.resource.data.createdByUid == request.auth.uid
+          && validAuthorRoleOnCreate(request.resource.data)
+          && (
+            isStaff()
+            || (
+              isAssignedStudent(studentId)
+              && request.resource.data.clergyApproved == false
+              && request.resource.data.status in ['planned', 'in_progress', 'submitted']
+            )
+          );
+
+        allow update: if isAuthenticated()
+          && isValidMitzvahEntry(request.resource.data)
+          && areImmutableFieldsUnchanged(['createdByUid', 'createdByName', 'createdByRole'])
+          && (
+            isStaff()
+            || (
+              isAssignedStudent(studentId)
+              && resource.data.createdByUid == request.auth.uid
+              && resource.data.clergyApproved == false
+              && resource.data.status != 'approved'
+              && request.resource.data.clergyApproved == false
+              && request.resource.data.status in ['planned', 'in_progress', 'submitted']
+            )
+          );
+
+        allow delete: if isStaff()
+          || (
+            isAssignedStudent(studentId)
+            && resource.data.createdByUid == request.auth.uid
+            && resource.data.clergyApproved == false
+            && resource.data.status != 'approved'
+          );
+      }
+
+      match /calendarEvents/{eventId} {
+        allow get, list: if canAccessStudent(studentId)
+          && canReadAccessLevel(resource.data.accessLevel);
+
+        allow create: if canAccessStudent(studentId)
+          && studentExistsOrCreated(studentId)
+          && isValidCalendarEvent(request.resource.data)
+          && canWriteAccessLevel(request.resource.data.accessLevel)
+          && request.resource.data.createdByUid == request.auth.uid
+          && validAuthorRoleOnCreate(request.resource.data);
+
+        allow update: if canAccessStudent(studentId)
+          && isValidCalendarEvent(request.resource.data)
+          && canWriteAccessLevel(resource.data.accessLevel)
+          && canWriteAccessLevel(request.resource.data.accessLevel)
+          && areImmutableFieldsUnchanged(['createdByUid', 'createdByName', 'createdByRole'])
+          && (isStaff() || resource.data.createdByUid == request.auth.uid);
+
+        allow delete: if canAccessStudent(studentId)
+          && canWriteAccessLevel(resource.data.accessLevel)
+          && (isStaff() || resource.data.createdByUid == request.auth.uid);
+      }
+
+      match /notes/{noteId} {
+        allow get, list: if canAccessStudent(studentId)
+          && canReadAccessLevel(resource.data.accessLevel);
+
+        allow create: if canAccessStudent(studentId)
+          && studentExistsOrCreated(studentId)
+          && isValidNote(request.resource.data)
+          && canWriteAccessLevel(request.resource.data.accessLevel)
+          && request.resource.data.createdByUid == request.auth.uid
+          && validAuthorRoleOnCreate(request.resource.data);
+
+        allow update: if canAccessStudent(studentId)
+          && isValidNote(request.resource.data)
+          && canWriteAccessLevel(resource.data.accessLevel)
+          && canWriteAccessLevel(request.resource.data.accessLevel)
+          && areImmutableFieldsUnchanged(['createdByUid', 'createdByName', 'createdByRole', 'createdAt'])
+          && (isStaff() || resource.data.createdByUid == request.auth.uid);
+
+        allow delete: if canAccessStudent(studentId)
+          && canWriteAccessLevel(resource.data.accessLevel)
+          && (isStaff() || resource.data.createdByUid == request.auth.uid);
+      }
+    }
+
+    match /congregationEvents/{eventId} {
+      allow get, list: if isActiveMember()
+        && canReadAccessLevel(resource.data.accessLevel);
+
+      allow create: if isStaff()
+        && isValidCalendarEvent(request.resource.data)
+        && canWriteAccessLevel(request.resource.data.accessLevel)
+        && request.resource.data.createdByUid == request.auth.uid
+        && validAuthorRoleOnCreate(request.resource.data);
+
+      allow update: if isStaff()
+        && isValidCalendarEvent(request.resource.data)
+        && canWriteAccessLevel(resource.data.accessLevel)
+        && canWriteAccessLevel(request.resource.data.accessLevel)
+        && areImmutableFieldsUnchanged(['createdByUid', 'createdByName', 'createdByRole']);
+
+      allow delete: if isStaff() && canWriteAccessLevel(resource.data.accessLevel);
+    }
+
+    // Default deny for any unmatched path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
